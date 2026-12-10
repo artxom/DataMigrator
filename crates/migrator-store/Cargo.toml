@@ -1,0 +1,24 @@
+[package]
+name = "migrator-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+migrator-model = { workspace = true }
+rusqlite = { workspace = true }
+chacha20poly1305 = { workspace = true }
+rand = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+secrecy = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+proptest = { workspace = true }

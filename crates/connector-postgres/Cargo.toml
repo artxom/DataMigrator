@@ -1,0 +1,18 @@
+[package]
+name = "connector-postgres"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+migrator-model = { workspace = true }
+migrator-spi = { workspace = true }
+migrator-pipeline = { workspace = true }
+migrator-type-system = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+tokio = { workspace = true }
+tokio-postgres = { workspace = true }
+tokio-util = { workspace = true }

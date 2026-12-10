@@ -1,0 +1,22 @@
+[package]
+name = "migrator-orchestrator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+migrator-model = { workspace = true }
+migrator-spi = { workspace = true }
+migrator-type-system = { workspace = true }
+migrator-sharding = { workspace = true }
+migrator-store = { workspace = true }
+migrator-pipeline = { workspace = true }
+connector-local-file = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+num_cpus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+rust_decimal = { workspace = true }

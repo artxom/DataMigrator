@@ -1,0 +1,15 @@
+[package]
+name = "migrator-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+migrator-model = { workspace = true }
+migrator-spi = { workspace = true }
+bytes = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

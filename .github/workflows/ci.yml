@@ -1,0 +1,118 @@
+name: CI (Lint, Unit, Smoke & Live Heterogeneous DB Tests)
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+jobs:
+  lint-and-unit:
+    name: Format, Clippy & Unit/Smoke Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run unit, property, security & zero-Docker smoke tests
+        run: cargo test --workspace
+
+  heterogeneous-e2e:
+    name: Live Heterogeneous E2E (PostgreSQL 16 ⇄ MySQL 8.0)
+    runs-on: ubuntu-latest
+    services:
+      pg_source:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: sandbox_pg_pass
+          POSTGRES_DB: bank_src
+        ports:
+          - 25432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d bank_src"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+      pg_target:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: sandbox_pg_pass
+          POSTGRES_DB: bank_tgt
+        ports:
+          - 25433:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d bank_tgt"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+      mysql_sandbox:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: sandbox_root_pass
+          MYSQL_DATABASE: bank_mysql
+          MYSQL_USER: migrator
+          MYSQL_PASSWORD: sandbox_my_pass
+        ports:
+          - 23306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -umigrator -psandbox_my_pass --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install database clients for schema seeding
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client mysql-client
+
+      - name: Seed heterogeneous sandbox databases
+        run: |
+          PGPASSWORD=sandbox_pg_pass psql -h 127.0.0.1 -p 25432 -U postgres -d bank_src -v ON_ERROR_STOP=1 -f sandbox/init/pg_source_init.sql
+          PGPASSWORD=sandbox_pg_pass psql -h 127.0.0.1 -p 25433 -U postgres -d bank_tgt -v ON_ERROR_STOP=1 -f sandbox/init/pg_target_init.sql
+          mysql -h 127.0.0.1 -P 23306 -uroot -psandbox_root_pass -e "ALTER USER 'migrator'@'%' IDENTIFIED WITH mysql_native_password BY 'sandbox_my_pass'; FLUSH PRIVILEGES;"
+          mysql -h 127.0.0.1 -P 23306 -umigrator -psandbox_my_pass bank_mysql < sandbox/init/mysql_init.sql
+
+      - name: Run live heterogeneous E2E test suite
+        env:
+          SANDBOX_PG_SRC_HOST: 127.0.0.1
+          SANDBOX_PG_SRC_PORT: "25432"
+          SANDBOX_PG_SRC_DB: bank_src
+          SANDBOX_PG_SRC_USER: postgres
+          SANDBOX_PG_SRC_PASS: sandbox_pg_pass
+          SANDBOX_PG_TGT_HOST: 127.0.0.1
+          SANDBOX_PG_TGT_PORT: "25433"
+          SANDBOX_PG_TGT_DB: bank_tgt
+          SANDBOX_PG_TGT_USER: postgres
+          SANDBOX_PG_TGT_PASS: sandbox_pg_pass
+          SANDBOX_MYSQL_HOST: 127.0.0.1
+          SANDBOX_MYSQL_PORT: "23306"
+          SANDBOX_MYSQL_DB: bank_mysql
+          SANDBOX_MYSQL_USER: migrator
+          SANDBOX_MYSQL_PASS: sandbox_my_pass
+        run: cargo test --package migrator-app --test sandbox_heterogeneous_e2e -- --ignored --nocapture --test-threads=1

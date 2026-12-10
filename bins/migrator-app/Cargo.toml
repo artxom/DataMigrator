@@ -1,0 +1,37 @@
+[package]
+name = "migrator-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "migrator-app"
+path = "src/main.rs"
+
+[dependencies]
+migrator-model = { workspace = true }
+migrator-spi = { workspace = true }
+migrator-type-system = { workspace = true }
+migrator-store = { workspace = true }
+migrator-orchestrator = { workspace = true }
+migrator-server = { workspace = true }
+connector-postgres = { workspace = true }
+connector-mysql = { workspace = true }
+connector-sqlite = { workspace = true }
+clap = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+open = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+reqwest = { workspace = true }
+rusqlite = { workspace = true }
+secrecy = { workspace = true }
+tempfile = { workspace = true }
+tokio-postgres = { workspace = true }
+mysql_async = { workspace = true }

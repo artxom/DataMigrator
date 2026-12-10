@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>异构数据库迁移与归档工作台 (Rust)</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Global Bar -->
+    <header class="topbar">
+      <div class="brand-group">
+        <span class="brand-logo" aria-hidden="true">⇄</span>
+        <h1 class="app-title">Hetero DB Migrator</h1>
+      </div>
+
+      <!-- Compact Live Task Strip -->
+      <div class="topbar-telemetry" id="topbar-telemetry">
+        <span class="status-dot" id="global-status-dot" data-state="idle"></span>
+        <span class="telemetry-phase" id="global-phase-text">就绪</span>
+        <div class="telemetry-divider"></div>
+        <span class="telemetry-metric" id="global-shards-text">0 / 0</span>
+        <span class="telemetry-metric" id="global-rows-text">0 行</span>
+        <span class="telemetry-metric telemetry-speed" id="global-speed-text">0.00 MB/s</span>
+        <div class="topbar-quick-Stop" id="topbar-stop-group" hidden>
+          <button type="button" class="btn btn-warn btn-xs" id="btn-top-safe-stop">暂停</button>
+          <button type="button" class="btn btn-danger btn-xs" id="btn-top-force-stop">中止</button>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-probe-pair">双端容量评估</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-new-conn">+ 新建连接</button>
+      </div>
+    </header>
+
+    <!-- Left Resource Explorer -->
+    <aside class="sidebar" aria-label="连接与库表浏览器">
+      <section class="sidebar-section sidebar-conns">
+        <div class="section-header">
+          <h2 class="section-title">数据库连接</h2>
+          <span class="badge-count" id="conn-count-badge">0</span>
+        </div>
+        <ul class="conn-list" id="conn-list" role="list"></ul>
+      </section>
+
+      <section class="sidebar-section sidebar-explorer">
+        <div class="section-header">
+          <h2 class="section-title" id="explorer-conn-title">库表浏览</h2>
+          <button type="button" class="btn-icon" id="btn-refresh-tables" title="刷新表列表" aria-label="刷新表列表">↻</button>
+        </div>
+
+        <div class="explorer-controls">
+          <div class="field-inline">
+            <label for="explorer-conn-select" class="sr-only">选择浏览连接</label>
+            <select id="explorer-conn-select" class="input-select input-sm"></select>
+            <label for="explorer-schema-select" class="sr-only">选择 Schema</label>
+            <select id="explorer-schema-select" class="input-select input-sm"></select>
+          </div>
+          <search class="explorer-search">
+            <label for="table-search-input" class="sr-only">搜索表名</label>
+            <input type="search" id="table-search-input" class="input-text input-sm" placeholder="搜索表名...">
+          </search>
+        </div>
+
+        <div class="table-list-container scrollable-panel">
+          <table class="data-table compact-table" aria-label="Schema 数据表列表">
+            <thead>
+              <tr>
+                <th>表名</th>
+                <th class="num-col">估算行数</th>
+                <th class="num-col">大小</th>
+                <th class="action-col">设为</th>
+              </tr>
+            </thead>
+            <tbody id="explorer-table-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Right Multi-Tab Workbench -->
+    <main class="workspace">
+      <nav class="workspace-tabs" aria-label="工作区切换">
+        <button type="button" class="tab-btn active" data-tab="tab-workbench" id="tab-btn-workbench">
+          任务配置与字段映射
+        </button>
+        <button type="button" class="tab-btn" data-tab="tab-monitor" id="tab-btn-monitor">
+          运行监控
+          <span class="tab-badge" id="monitor-active-badge" hidden>0</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="tab-recon" id="tab-btn-recon">
+          数据轧差与结构比对
+        </button>
+        <button type="button" class="tab-btn" data-tab="tab-radar" id="tab-btn-radar">
+          服务端会话
+        </button>
+        <button type="button" class="tab-btn" data-tab="tab-audit" id="tab-btn-audit">
+          操作审计
+        </button>
+      </nav>
+
+      <!-- TAB 1: Task Configuration & Column Mapping -->
+      <section class="tab-panel active" id="tab-workbench" aria-labelledby="tab-btn-workbench">
+        <div class="panel-card flow-card">
+          <div class="mode-switcher-row">
+            <div class="segmented-control" role="radiogroup" aria-label="作业模式">
+              <button type="button" class="seg-btn active" data-mode="DB_SYNC">异构同步 (DB ⇄ DB)</button>
+              <button type="button" class="seg-btn" data-mode="LOCAL_BACKUP">导出本地归档</button>
+              <button type="button" class="seg-btn" data-mode="LOCAL_RESTORE">本地归档还原</button>
+            </div>
+
+            <div class="pre-action-group" id="sync-pre-action-group">
+              <label for="target-pre-action" class="field-label-inline">目标表策略</label>
+              <select id="target-pre-action" class="input-select input-sm">
+                <option value="APPEND">追加写入 (不存在自动建表)</option>
+                <option value="TRUNCATE">写入前清空 (TRUNCATE)</option>
+                <option value="DROP_CREATE">删除并重建 (DROP &amp; CREATE)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="endpoint-flow-grid" id="endpoint-flow-grid">
+            <div class="endpoint-box" id="flow-source-box">
+              <div class="endpoint-tag tag-source">源端</div>
+              <div class="endpoint-fields">
+                <div class="field-item">
+                  <label for="src-conn-select">连接</label>
+                  <select id="src-conn-select" class="input-select"></select>
+                </div>
+                <div class="field-item field-schema">
+                  <label for="src-schema-input">Schema</label>
+                  <input type="text" id="src-schema-input" class="input-text" value="public">
+                </div>
+                <div class="field-item field-table">
+                  <label for="src-table-input">源表名</label>
+                  <input type="text" id="src-table-input" class="input-text" placeholder="左侧点选或输入表名">
+                </div>
+              </div>
+            </div>
+
+            <div class="flow-center-actions">
+              <button type="button" class="btn-icon btn-swap" id="btn-swap-endpoints" title="互换源端与目标端" aria-label="互换源端与目标端">⇄</button>
+            </div>
+
+            <div class="endpoint-box" id="flow-target-box">
+              <div class="endpoint-tag tag-target">目标端</div>
+              <div class="endpoint-fields">
+                <div class="field-item">
+                  <label for="tgt-conn-select">连接</label>
+                  <select id="tgt-conn-select" class="input-select"></select>
+                </div>
+                <div class="field-item field-schema">
+                  <label for="tgt-schema-input">Schema</label>
+                  <input type="text" id="tgt-schema-input" class="input-text" value="public">
+                </div>
+                <div class="field-item field-table">
+                  <label for="tgt-table-input">目标表名</label>
+                  <input type="text" id="tgt-table-input" class="input-text" placeholder="默认与源表同名">
+                </div>
+              </div>
+            </div>
+
+            <div class="endpoint-box" id="flow-local-box" hidden>
+              <div class="endpoint-tag tag-local" id="flow-local-tag">本地目录</div>
+              <div class="endpoint-fields">
+                <div class="field-item field-full">
+                  <label for="local-dir-input">分片归档目录</label>
+                  <input type="text" id="local-dir-input" class="input-text" placeholder="输入本地文件夹绝对路径">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="workbench-main-grid">
+          <section class="panel-card workbench-col containment-panel">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2 class="card-title">字段映射与脱敏</h2>
+                <span class="meta-summary" id="mapping-summary-text">未加载表字段</span>
+              </div>
+              <div class="card-actions">
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-load-mapping">加载字段</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-map-select-all">全选</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-map-select-matched">仅匹配</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-preview-ddl">预览 DDL</button>
+              </div>
+            </div>
+
+            <div class="table-container scrollable-panel">
+              <table class="data-table" aria-label="源表与目标表字段映射">
+                <thead>
+                  <tr>
+                    <th class="chk-col">同步</th>
+                    <th>源列名</th>
+                    <th>源类型</th>
+                    <th>目标列名</th>
+                    <th>目标类型</th>
+                    <th>脱敏/清洗</th>
+                    <th>诊断状态</th>
+                  </tr>
+                </thead>
+                <tbody id="mapping-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="workbench-right-stack">
+            <section class="panel-card containment-panel">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <h2 class="card-title">智能分片</h2>
+                  <span class="meta-summary" id="recommended-key-badge"></span>
+                </div>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-ghost btn-xs" id="btn-preview-shards">预览分片 SQL</button>
+                </div>
+              </div>
+
+              <div class="shard-mode-tabs" role="radiogroup" aria-label="分片模式">
+                <button type="button" class="pill-btn active" data-shard="HASH_MOD">哈希取模</button>
+                <button type="button" class="pill-btn" data-shard="NUMERIC">数值区间</button>
+                <button type="button" class="pill-btn" data-shard="TIME">时间范围</button>
+                <button type="button" class="pill-btn" data-shard="CUSTOM">自定义 WHERE</button>
+              </div>
+
+              <datalist id="source-columns-datalist"></datalist>
+
+              <div class="shard-form-grid" id="shard-panel-HASH_MOD">
+                <div class="field-item">
+                  <label for="dist-col-input">分片/分布键列</label>
+                  <input type="text" id="dist-col-input" class="input-text" list="source-columns-datalist" placeholder="留空自动探测">
+                </div>
+                <div class="field-item">
+                  <label for="dist-shards-input">分片数量</label>
+                  <input type="number" id="dist-shards-input" class="input-text" min="1" max="2048" value="16">
+                </div>
+                <div class="field-item field-span-2">
+                  <label for="dist-filter-input">附加条件 (WHERE)</label>
+                  <input type="text" id="dist-filter-input" class="input-text" value="1=1">
+                </div>
+                <label class="checkbox-label field-span-2" for="dist-nulls-chk">
+                  <input type="checkbox" id="dist-nulls-chk" checked>
+                  <span>包含 IS NULL 兜底分片</span>
+                </label>
+              </div>
+
+              <div class="shard-form-grid" id="shard-panel-NUMERIC" hidden>
+                <div class="field-item">
+                  <label for="num-col-input">数值/自增列</label>
+                  <input type="text" id="num-col-input" class="input-text" list="source-columns-datalist" value="id">
+                </div>
+                <div class="field-item">
+                  <label for="num-shards-input">切分批次数</label>
+                  <input type="number" id="num-shards-input" class="input-text" min="1" max="5000" value="16">
+                </div>
+                <label class="checkbox-label field-span-2" for="num-nulls-chk">
+                  <input type="checkbox" id="num-nulls-chk" checked>
+                  <span>包含 IS NULL 兜底分片</span>
+                </label>
+              </div>
+
+              <div class="shard-form-grid" id="shard-panel-TIME" hidden>
+                <div class="field-item">
+                  <label for="time-col-input">时间列名</label>
+                  <input type="text" id="time-col-input" class="input-text" list="source-columns-datalist" value="create_time">
+                </div>
+                <div class="field-item">
+                  <label for="time-gran-select">切分粒度</label>
+                  <select id="time-gran-select" class="input-select">
+                    <option value="按月">按月</option>
+                    <option value="按天">按天</option>
+                    <option value="按小时">按小时</option>
+                  </select>
+                </div>
+                <div class="field-item">
+                  <label for="time-start-input">开始时间</label>
+                  <input type="text" id="time-start-input" class="input-text" value="2025-01-01 00:00:00">
+                </div>
+                <div class="field-item">
+                  <label for="time-end-input">结束时间</label>
+                  <input type="text" id="time-end-input" class="input-text" value="2025-12-31 23:59:59">
+                </div>
+              </div>
+
+              <div class="shard-form-grid" id="shard-panel-CUSTOM" hidden>
+                <div class="field-item field-span-2">
+                  <label for="custom-where-textarea">自定义 WHERE 条件列表 (每行一条)</label>
+                  <textarea id="custom-where-textarea" class="input-textarea" rows="3">1=1</textarea>
+                </div>
+                <div class="field-item">
+                  <label for="custom-dist-col-input">单条自动哈希列</label>
+                  <input type="text" id="custom-dist-col-input" class="input-text" list="source-columns-datalist" placeholder="可选">
+                </div>
+                <div class="field-item">
+                  <label for="custom-shards-input">自动拆分批数</label>
+                  <input type="number" id="custom-shards-input" class="input-text" min="1" max="1024" value="1">
+                </div>
+              </div>
+            </section>
+
+            <section class="panel-card containment-panel">
+              <div class="card-header">
+                <h2 class="card-title">性能与安全选项</h2>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-ghost btn-xs" id="btn-restore-indexes">手动恢复索引</button>
+                </div>
+              </div>
+
+              <div class="tuning-params-grid">
+                <div class="field-item">
+                  <label for="opt-concurrency-input">并发度 (1-32)</label>
+                  <input type="number" id="opt-concurrency-input" class="input-text" min="1" max="32" value="4">
+                </div>
+                <div class="field-item">
+                  <label for="opt-chunk-select">流块大小</label>
+                  <select id="opt-chunk-select" class="input-select">
+                    <option value="128">128 KB</option>
+                    <option value="256">256 KB</option>
+                    <option value="512" selected>512 KB</option>
+                    <option value="1024">1024 KB</option>
+                    <option value="2048">2048 KB</option>
+                  </select>
+                </div>
+                <div class="field-item">
+                  <label for="opt-wal-input">WAL 限流 (GB)</label>
+                  <input type="number" id="opt-wal-input" class="input-text" step="0.5" min="0" value="4.0">
+                </div>
+                <div class="field-item">
+                  <label for="opt-sleep-input">分片休眠 (秒)</label>
+                  <input type="number" id="opt-sleep-input" class="input-text" step="0.5" min="0" value="0">
+                </div>
+                <div class="field-item" id="gzip-level-field">
+                  <label for="opt-gzip-select">归档压缩格式</label>
+                  <select id="opt-gzip-select" class="input-select">
+                    <option value="csv_zst">Zstd (.csv.zst 极速高压缩)</option>
+                    <option value="csv_gz">Gzip Lv.1 (.csv.gz)</option>
+                    <option value="csv_gz_6">Gzip Lv.6 (.csv.gz)</option>
+                    <option value="csv">不压缩 (.csv)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="tuning-switches-grid">
+                <label class="checkbox-label" for="opt-drop-idx-chk">
+                  <input type="checkbox" id="opt-drop-idx-chk" checked>
+                  <span>导入前备份并卸载索引，完成后自动重建</span>
+                </label>
+                <label class="checkbox-label" for="opt-autovacuum-chk">
+                  <input type="checkbox" id="opt-autovacuum-chk" checked>
+                  <span>导入期间暂停 Autovacuum，完成后 ANALYZE</span>
+                </label>
+                <label class="checkbox-label" for="opt-server-sql-chk">
+                  <input type="checkbox" id="opt-server-sql-chk" checked>
+                  <span>同实例优先服务端直传 (Tier 1)</span>
+                </label>
+                <label class="checkbox-label" for="opt-unlogged-chk">
+                  <input type="checkbox" id="opt-unlogged-chk">
+                  <span>尝试 UNLOGGED 模式 (主从自动回退)</span>
+                </label>
+                <label class="checkbox-label" for="opt-strip-nul-chk">
+                  <input type="checkbox" id="opt-strip-nul-chk" checked>
+                  <span>异构写入 PG/DWS 时自动清洗 0x00 空字节</span>
+                </label>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <footer class="workbench-footer">
+          <div class="launch-summary" id="launch-summary-text">准备就绪</div>
+          <div class="launch-buttons">
+            <button type="button" class="btn btn-secondary" id="btn-start-force-new">清除断点重跑</button>
+            <button type="button" class="btn btn-secondary" id="btn-start-resume">断点续传 / 重试失败</button>
+            <button type="button" class="btn btn-primary btn-lg" id="btn-start-job">启动任务</button>
+          </div>
+        </footer>
+      </section>
+
+      <!-- TAB 2: Live Batch Monitor -->
+      <section class="tab-panel" id="tab-monitor" aria-labelledby="tab-btn-monitor" hidden>
+        <div class="panel-card monitor-header-card">
+          <div class="monitor-kpi-grid">
+            <div class="kpi-box">
+              <span class="kpi-label">运行状态</span>
+              <strong class="kpi-value kpi-accent" id="mon-status-val">就绪</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">分片进度</span>
+              <strong class="kpi-value" id="mon-shards-val">0 / 0 (0.0%)</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">累计行数</span>
+              <strong class="kpi-value" id="mon-rows-val">0</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">累计流量</span>
+              <strong class="kpi-value" id="mon-mb-val">0.00 MB</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">平均速率</span>
+              <strong class="kpi-value kpi-warn" id="mon-speed-val">0.00 MB/s</strong>
+            </div>
+          </div>
+
+          <div class="monitor-progress-row">
+            <progress id="mon-progress-bar" class="modern-progress" value="0" max="100"></progress>
+            <span class="tier-pill" id="mon-tier-badge">通道待定</span>
+            <div class="monitor-controls">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-mon-resume">断点续传</button>
+              <button type="button" class="btn btn-warn btn-sm" id="btn-mon-safe-stop">安全暂停</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btn-mon-force-stop">强行中止并回滚</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="monitor-tables-grid">
+          <section class="panel-card monitor-table-card containment-panel">
+            <div class="card-header">
+              <h2 class="card-title">正在传输的分片流</h2>
+              <span class="meta-summary" id="active-shards-count">0 个活跃任务</span>
+            </div>
+            <div class="table-container scrollable-panel">
+              <table class="data-table compact-table" aria-label="正在并发传输的分片">
+                <thead>
+                  <tr>
+                    <th>分片#</th>
+                    <th class="num-col">实时行数</th>
+                    <th class="num-col">已传流量</th>
+                    <th class="num-col">瞬时速率</th>
+                    <th>WHERE 条件 / 文件</th>
+                  </tr>
+                </thead>
+                <tbody id="active-shards-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel-card monitor-table-card containment-panel">
+            <div class="card-header">
+              <h2 class="card-title">全部分片断点状态</h2>
+              <div class="card-actions" role="group" aria-label="分片状态筛选">
+                <button type="button" class="pill-btn pill-xs active" data-shard-filter="ALL">全部</button>
+                <button type="button" class="pill-btn pill-xs" data-shard-filter="RUNNING">运行中</button>
+                <button type="button" class="pill-btn pill-xs" data-shard-filter="FAILED">失败</button>
+                <button type="button" class="pill-btn pill-xs" data-shard-filter="PENDING">待处理</button>
+                <button type="button" class="pill-btn pill-xs" data-shard-filter="SUCCESS">已完成</button>
+              </div>
+            </div>
+            <div class="table-container scrollable-panel">
+              <table class="data-table compact-table" aria-label="全部分片断点记录">
+                <thead>
+                  <tr>
+                    <th>分片#</th>
+                    <th>状态</th>
+                    <th class="num-col">行数</th>
+                    <th class="num-col">流量</th>
+                    <th class="num-col">耗时</th>
+                    <th>WHERE 条件 / 错误信息</th>
+                  </tr>
+                </thead>
+                <tbody id="all-shards-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel-card log-console-card">
+          <div class="card-header">
+            <h2 class="card-title">执行日志</h2>
+            <div class="card-actions">
+              <input type="search" id="log-filter-input" class="input-text input-xs" placeholder="过滤日志...">
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-clear-logs">清空日志</button>
+            </div>
+          </div>
+          <div class="log-output scrollable-panel" id="log-console-box" tabindex="0" role="log" aria-live="polite"></div>
+        </section>
+      </section>
+
+      <!-- TAB 3: Data Reconciliation & Schema Diff -->
+      <section class="tab-panel" id="tab-recon" aria-labelledby="tab-btn-recon" hidden>
+        <div class="panel-card">
+          <div class="recon-controls-row">
+            <div class="field-inline">
+              <label for="recon-where-input" class="field-label-inline">核对条件</label>
+              <input type="text" id="recon-where-input" class="input-text input-sm" value="1=1" placeholder="例如: etl_dt = '2026-10-24'">
+            </div>
+            <div class="field-inline">
+              <label for="recon-sum-cols-input" class="field-label-inline">汇总核对列</label>
+              <input type="text" id="recon-sum-cols-input" class="input-text input-sm" placeholder="逗号分隔, 如 amount,balance">
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-run-recon">执行跨库轧差核对</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-run-schema-diff">执行表结构差异比对</button>
+            <span class="meta-summary" id="recon-summary-text">复用当前选中的源端与目标端表</span>
+          </div>
+        </div>
+
+        <div class="monitor-tables-grid">
+          <section class="panel-card containment-panel">
+            <div class="card-header">
+              <h2 class="card-title">跨库数据一致性轧差结果</h2>
+            </div>
+            <div class="table-container scrollable-panel">
+              <table class="data-table compact-table" aria-label="数据轧差结果">
+                <thead>
+                  <tr>
+                    <th>核对指标</th>
+                    <th class="num-col">源表值</th>
+                    <th class="num-col">目标表值</th>
+                    <th class="num-col">轧差差额</th>
+                    <th>结果</th>
+                  </tr>
+                </thead>
+                <tbody id="recon-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel-card containment-panel">
+            <div class="card-header">
+              <h2 class="card-title">跨库表结构差异 (Schema Diff)</h2>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-preview-alter">查看 ALTER 脚本</button>
+            </div>
+            <div class="table-container scrollable-panel">
+              <table class="data-table compact-table" aria-label="表结构差异">
+                <thead>
+                  <tr>
+                    <th>列名</th>
+                    <th>差异类型</th>
+                    <th>源表定义</th>
+                    <th>目标表定义</th>
+                  </tr>
+                </thead>
+                <tbody id="diff-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB 4: Server Activity Radar -->
+      <section class="tab-panel" id="tab-radar" aria-labelledby="tab-btn-radar" hidden>
+        <div class="panel-card radar-toolbar-card">
+          <div class="radar-controls-row">
+            <div class="field-inline">
+              <label for="radar-conn-select" class="field-label-inline">监控连接</label>
+              <select id="radar-conn-select" class="input-select input-sm"></select>
+            </div>
+
+            <label class="checkbox-label" for="radar-auto-chk">
+              <input type="checkbox" id="radar-auto-chk">
+              <span>3秒自动刷新</span>
+            </label>
+
+            <label class="checkbox-label" for="radar-all-sql-chk">
+              <input type="checkbox" id="radar-all-sql-chk">
+              <span>全部活跃 SQL</span>
+            </label>
+
+            <button type="button" class="btn btn-primary btn-sm" id="btn-radar-refresh">立即刷新</button>
+
+            <div class="radar-right-actions">
+              <span class="meta-summary" id="radar-wal-summary">WAL 延迟: -</span>
+              <button type="button" class="btn btn-warn btn-sm" id="btn-radar-cancel">中断查询 (Cancel)</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btn-radar-kill">终止会话 (Kill)</button>
+            </div>
+          </div>
+        </div>
+
+        <section class="panel-card radar-table-card containment-panel">
+          <div class="card-header">
+            <h2 class="card-title">服务端活跃会话</h2>
+            <span class="meta-summary" id="radar-session-count">0 个活跃会话</span>
+          </div>
+          <div class="table-container scrollable-panel">
+            <table class="data-table compact-table" aria-label="数据库服务端活跃进程">
+              <thead>
+                <tr>
+                  <th>PID</th>
+                  <th>用户</th>
+                  <th>应用名</th>
+                  <th>命令</th>
+                  <th class="num-col">已处理行</th>
+                  <th class="num-col">已处理流量</th>
+                  <th class="num-col">耗时</th>
+                  <th>等待事件</th>
+                  <th>SQL 摘要</th>
+                </tr>
+              </thead>
+              <tbody id="radar-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel-card radar-sql-card">
+          <div class="card-header">
+            <h2 class="card-title">选中会话完整 SQL</h2>
+          </div>
+          <pre class="code-viewer scrollable-panel" tabindex="0"><code id="radar-sql-detail">点击上方表格任意行查看完整 SQL...</code></pre>
+        </section>
+      </section>
+
+      <!-- TAB 5: Audit Logs -->
+      <section class="tab-panel" id="tab-audit" aria-labelledby="tab-btn-audit" hidden>
+        <section class="panel-card containment-panel">
+          <div class="card-header">
+            <h2 class="card-title">安全操作审计留痕 (SQLite WAL)</h2>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-refresh-audit">刷新审计日志</button>
+          </div>
+          <div class="table-container scrollable-panel">
+            <table class="data-table compact-table" aria-label="安全操作审计日志">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>环境</th>
+                  <th>引擎</th>
+                  <th>连接</th>
+                  <th>操作类型</th>
+                  <th>目标对象</th>
+                  <th>状态</th>
+                  <th class="num-col">耗时(ms)</th>
+                  <th>说明/错误</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL 1: Add / Edit Connection Dialog -->
+  <dialog id="conn-dialog" class="modal-dialog" closedby="any" aria-labelledby="conn-dialog-title">
+    <form method="dialog" id="conn-form" class="modal-form">
+      <header class="modal-header">
+        <h2 id="conn-dialog-title" class="modal-title">数据库连接配置</h2>
+        <button type="button" class="btn-close" id="btn-close-conn-dialog" aria-label="关闭">✕</button>
+      </header>
+
+      <div class="modal-body">
+        <input type="hidden" id="conn-form-id">
+        <div class="form-grid-2">
+          <div class="field-item">
+            <label for="conn-form-name">连接名称</label>
+            <input type="text" id="conn-form-name" class="input-text" placeholder="例如: 生产 DWS 集群" required>
+          </div>
+          <div class="field-item">
+            <label for="conn-form-type">数据库类型</label>
+            <select id="conn-form-type" class="input-select"></select>
+          </div>
+          <div class="field-item">
+            <label for="conn-form-env">环境分级</label>
+            <select id="conn-form-env" class="input-select">
+              <option value="DEV">DEV (开发)</option>
+              <option value="UAT">UAT (测试/准生产)</option>
+              <option value="PROD">PROD (生产环境)</option>
+            </select>
+          </div>
+          <div class="field-item">
+            <label for="conn-form-readonly">写入保护</label>
+            <label class="checkbox-label" for="conn-form-readonly">
+              <input type="checkbox" id="conn-form-readonly">
+              <span>开启内核只读锁 (禁写/禁删)</span>
+            </label>
+          </div>
+          <div class="field-item">
+            <label for="conn-form-host">主机地址 (SQLite 可填 local)</label>
+            <input type="text" id="conn-form-host" class="input-text" placeholder="127.0.0.1" required>
+          </div>
+          <div class="field-item">
+            <label for="conn-form-port">端口 (Port)</label>
+            <input type="number" id="conn-form-port" class="input-text" min="0" max="65535" value="5432" required>
+          </div>
+          <div class="field-item">
+            <label for="conn-form-dbname">数据库名 / 文件路径</label>
+            <input type="text" id="conn-form-dbname" class="input-text" placeholder="postgres 或 /path/to.db" required>
+          </div>
+          <div class="field-item">
+            <label for="conn-form-schema">默认 Schema</label>
+            <input type="text" id="conn-form-schema" class="input-text" value="public">
+          </div>
+          <div class="field-item">
+            <label for="conn-form-user">用户名</label>
+            <input type="text" id="conn-form-user" class="input-text" autocomplete="username">
+          </div>
+          <div class="field-item">
+            <label for="conn-form-pwd">密码</label>
+            <input type="password" id="conn-form-pwd" class="input-text" autocomplete="current-password" placeholder="已保存时留空不变">
+          </div>
+        </div>
+        <div class="conn-test-feedback" id="conn-test-feedback" hidden></div>
+      </div>
+
+      <footer class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btn-test-conn-modal">测试连接</button>
+        <div class="modal-footer-right">
+          <button type="button" class="btn btn-ghost" id="btn-cancel-conn-dialog">取消</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-conn-modal">保存连接</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- MODAL 2: SQL Preview Dialog -->
+  <dialog id="preview-dialog" class="modal-dialog modal-lg" closedby="any" aria-labelledby="preview-dialog-title">
+    <div class="modal-form">
+      <header class="modal-header">
+        <h2 id="preview-dialog-title" class="modal-title">SQL 预览</h2>
+        <button type="button" class="btn-close" id="btn-close-preview-dialog" aria-label="关闭">✕</button>
+      </header>
+      <div class="modal-body">
+        <pre class="code-viewer preview-code-box scrollable-panel" tabindex="0"><code id="preview-dialog-code"></code></pre>
+      </div>
+      <footer class="modal-footer">
+        <span class="meta-summary" id="preview-dialog-meta"></span>
+        <div class="modal-footer-right">
+          <button type="button" class="btn btn-secondary" id="btn-copy-preview">复制内容</button>
+          <button type="button" class="btn btn-primary" id="btn-ok-preview-dialog">关闭</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- MODAL 3: Non-Blocking Confirm Dialog -->
+  <dialog id="confirm-dialog" class="modal-dialog modal-sm" closedby="any" aria-labelledby="confirm-dialog-title">
+    <form method="dialog" class="modal-form">
+      <header class="modal-header">
+        <h2 id="confirm-dialog-title" class="modal-title">操作确认</h2>
+      </header>
+      <div class="modal-body">
+        <p id="confirm-dialog-message" class="confirm-message"></p>
+      </div>
+      <footer class="modal-footer">
+        <div class="modal-footer-right">
+          <button type="submit" value="cancel" class="btn btn-ghost" id="btn-confirm-cancel">取消</button>
+          <button type="submit" value="confirm" class="btn btn-primary" id="btn-confirm-ok">确定</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

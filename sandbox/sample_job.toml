@@ -1,0 +1,67 @@
+# Sample Headless CLI Migration Job (`migrator-app run --job sandbox/sample_job.toml`)
+# Migrates PostgreSQL `acct_txn_detail` -> MySQL `cli_masked_txns` with banking desensitization.
+
+job_mode = "DB_SYNC"
+source_schema = "public"
+source_table = "acct_txn_detail"
+target_schema = "bank_mysql"
+target_table = "cli_masked_txns"
+
+[source]
+db_type = "PG"
+host = "127.0.0.1"
+port = 25432
+dbname = "bank_src"
+user = "postgres"
+password = "sandbox_pg_pass"
+schema = "public"
+
+[target]
+db_type = "MYSQL"
+host = "127.0.0.1"
+port = 23306
+dbname = "bank_mysql"
+user = "migrator"
+password = "sandbox_my_pass"
+schema = "bank_mysql"
+
+[shard_params]
+mode = "NUMERIC"
+num_column = "txn_id"
+num_shards = 4
+include_nulls = false
+
+[tuning_params]
+target_pre_action = "DROP_CREATE"
+concurrency = 2
+strip_nul_bytes = true
+
+[[column_mappings]]
+source_col = "txn_id"
+target_col = "txn_id"
+transform = "NONE"
+
+[[column_mappings]]
+source_col = "acct_no"
+target_col = "acct_no"
+transform = "MASK_BANK_CARD"
+
+[[column_mappings]]
+source_col = "cust_name"
+target_col = "cust_name"
+transform = "MASK_NAME"
+
+[[column_mappings]]
+source_col = "mobile"
+target_col = "mobile"
+transform = "MASK_PHONE"
+
+[[column_mappings]]
+source_col = "amount"
+target_col = "amount"
+transform = "NONE"
+
+[[column_mappings]]
+source_col = "txn_time"
+target_col = "txn_time"
+transform = "NONE"
