@@ -6,7 +6,7 @@
 
 use crate::state::{DesktopApp, PendingConfirm, SqlPreviewModal, ToastKind};
 use crate::theme::{format_bytes, ThemePalette};
-use eframe::egui::{self, Color32, Pos2, RichText, Stroke};
+use egui::{self, Color32, Pos2, RichText, Stroke};
 use egui_extras::{Column, TableBuilder};
 use migrator_model::{DbKind, EnvTag};
 

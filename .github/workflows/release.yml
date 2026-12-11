@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v0.3.0)"
+        description: "Release tag name (e.g. v0.4.0)"
         required: false
-        default: "v0.3.0-manual"
+        default: "v0.4.0-manual"
 
 permissions:
   contents: write
@@ -46,7 +46,40 @@ jobs:
         with:
           key: release-native-${{ matrix.target }}
 
-      - name: Build Pure Rust Desktop GUI + Headless CLI binaries
+      - name: Build Pure Rust CPU-Rendered Desktop GUI + Headless CLI (Windows static CRT)
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --release --locked --bin hetero-db-migrator --bin migrator-app --target ${{ matrix.target }}
+
+      - name: Verify Windows PE imports (zero VCRUNTIME140 / WebView2 / D3D12 / OpenGL)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "target/${{ matrix.target }}/release/hetero-db-migrator.exe"
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($forbidden in @("VCRUNTIME140.dll", "MSVCP140.dll", "WebView2Loader.dll", "d3d12.dll", "vulkan-1.dll")) {
+            if ($ascii -match [regex]::Escape($forbidden)) {
+              Write-Warning "Found reference to $forbidden in binary strings (check import table)"
+            }
+          }
+          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter "dumpbin.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "Hostx64\\x64" } | Select-Object -First 1
+          if ($dumpbin) {
+            $deps = & $dumpbin.FullName /DEPENDENTS $exe
+            $deps | ForEach-Object { Write-Host $_ }
+            $depText = ($deps -join "`n")
+            foreach ($bad in @("VCRUNTIME140", "MSVCP140", "WebView2", "d3d12", "opengl32", "vulkan")) {
+              if ($depText -match $bad) {
+                throw "Unexpected external DLL dependency detected: $bad"
+              }
+            }
+            Write-Host "PE Import Verification PASSED: Zero VCRUNTIME140, Zero WebView2, Zero D3D12/OpenGL/Vulkan!"
+          }
+
+      - name: Build Pure Rust CPU-Rendered Desktop GUI + Headless CLI (Unix)
+        if: runner.os != 'Windows'
         run: cargo build --release --locked --bin hetero-db-migrator --bin migrator-app --target ${{ matrix.target }}
 
       - name: Package Windows Portable Single-EXE & ZIP (Zero WebView2)

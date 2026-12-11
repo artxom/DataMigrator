@@ -375,7 +375,7 @@ impl DesktopApp {
         }
     }
 
-    pub fn poll_runtime_and_events(&mut self, ctx: &eframe::egui::Context) {
+    pub fn poll_runtime_and_events(&mut self, ctx: &egui::Context) {
         // 1. Prune expired toasts (> 5s)
         let now = Instant::now();
         self.toasts
@@ -691,7 +691,7 @@ impl DesktopApp {
         }
     }
 
-    pub fn spawn_test_conn_modal(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_test_conn_modal(&mut self, ctx: &egui::Context) {
         self.conn_form.testing = true;
         self.conn_form.test_feedback = None;
         let conn_ref = self.conn_form_to_ref();
@@ -749,7 +749,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_load_explorer_schemas(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_load_explorer_schemas(&mut self, ctx: &egui::Context) {
         if self.explorer_conn_id.is_empty() {
             return;
         }
@@ -796,7 +796,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_load_explorer_tables(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_load_explorer_tables(&mut self, ctx: &egui::Context) {
         if self.explorer_conn_id.is_empty() {
             return;
         }
@@ -857,7 +857,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_probe_pair(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_probe_pair(&mut self, ctx: &egui::Context) {
         if self.src_conn_id.is_empty() || self.tgt_conn_id.is_empty() {
             self.push_toast(ToastKind::Warn, "请先选择源端与目标端数据库连接");
             return;
@@ -930,7 +930,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_load_column_mapping(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_load_column_mapping(&mut self, ctx: &egui::Context) {
         if self.src_conn_id.is_empty() || self.src_table.trim().is_empty() {
             self.push_toast(ToastKind::Warn, "请先选择源端连接并指定源表名");
             return;
@@ -1029,7 +1029,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_preview_shards(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_preview_shards(&mut self, ctx: &egui::Context) {
         if self.src_conn_id.is_empty() || self.src_table.trim().is_empty() {
             self.push_toast(ToastKind::Warn, "请先选择源连接与源表名");
             return;
@@ -1077,7 +1077,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn request_start_job(&mut self, ctx: &eframe::egui::Context) {
+    pub fn request_start_job(&mut self, ctx: &egui::Context) {
         if self.orchestrator.is_running() {
             self.push_toast(ToastKind::Warn, "当前已有任务正在运行中");
             return;
@@ -1117,7 +1117,7 @@ impl DesktopApp {
         self.spawn_execute_job(ctx, false);
     }
 
-    pub fn spawn_execute_job(&mut self, ctx: &eframe::egui::Context, prod_ack: bool) {
+    pub fn spawn_execute_job(&mut self, ctx: &egui::Context, prod_ack: bool) {
         let mut tuning = self.tuning.clone();
         tuning.explicit_prod_write_ack = prod_ack;
         tuning.archive_format = Some(self.archive_format_choice.clone());
@@ -1316,7 +1316,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_restore_indexes(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_restore_indexes(&mut self, ctx: &egui::Context) {
         let tgt_tbl = if self.tgt_table.trim().is_empty() {
             self.src_table.trim().to_string()
         } else {
@@ -1379,7 +1379,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_run_reconciliation(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_run_reconciliation(&mut self, ctx: &egui::Context) {
         if self.src_conn_id.is_empty()
             || self.tgt_conn_id.is_empty()
             || self.src_table.trim().is_empty()
@@ -1472,7 +1472,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_run_schema_diff(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_run_schema_diff(&mut self, ctx: &egui::Context) {
         if self.src_conn_id.is_empty()
             || self.tgt_conn_id.is_empty()
             || self.src_table.trim().is_empty()
@@ -1557,7 +1557,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_refresh_radar(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_refresh_radar(&mut self, ctx: &egui::Context) {
         if self.radar_conn_id.is_empty() {
             return;
         }
@@ -1619,7 +1619,7 @@ impl DesktopApp {
 
     pub fn spawn_radar_cancel_pid(
         &mut self,
-        ctx: &eframe::egui::Context,
+        ctx: &egui::Context,
         conn_id: String,
         pid: i64,
         terminate: bool,
@@ -1697,7 +1697,7 @@ impl DesktopApp {
         });
     }
 
-    pub fn spawn_refresh_audit_logs(&mut self, ctx: &eframe::egui::Context) {
+    pub fn spawn_refresh_audit_logs(&mut self, ctx: &egui::Context) {
         self.audit_loading = true;
         let store = Arc::clone(&self.store);
         let tx = self.tx.clone();

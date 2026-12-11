@@ -1,10 +1,11 @@
-//! Hetero DB Migrator — Pure Rust Native GUI Desktop Workbench.
+//! Hetero DB Migrator — Pure Rust CPU-Rendered Native Desktop Workbench.
 //!
-//! Zero WebView2, Zero Chromium, Zero Electron, Zero local HTTP port, Zero internet required:
-//! - Single standalone executable (~12–16 MB) ready for air-gapped enterprise intranet PCs.
-//! - Direct in-process `Arc<...>` binding to the multi-core Rust `MigrationOrchestrator`.
-//! - `eframe` / `egui` + `wgpu` backend (DirectX 12 with Microsoft WARP software fallback on
-//!   Windows VDI/RDP, Metal on macOS, Vulkan/GLES on Linux).
+//! Designed specifically for air-gapped enterprise intranet PCs & Virtual Machines:
+//! - ZERO WebView2 / Chromium / Electron
+//! - ZERO DirectX 12 / Vulkan / OpenGL GPU driver dependency (pure CPU `softbuffer` GDI BitBlt)
+//! - ZERO local HTTP port listener (zero Windows Firewall prompts)
+//! - Direct in-process `Arc<...>` binding to the multi-core Rust `MigrationOrchestrator`
+//! - Guaranteed visible crash diagnostics (`migrator_crash.log` + native Win32 `MessageBoxW`)
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -17,20 +18,24 @@ mod ui_workbench;
 use connector_mysql::MysqlConnector;
 use connector_postgres::PostgresConnector;
 use connector_sqlite::SqliteConnector;
-use eframe::egui;
+use egui_software_backend::{
+    run_app_with_software_backend, App as SoftwareApp, SoftwareBackend,
+    SoftwareBackendAppConfiguration,
+};
 use migrator_spi::ConnectorRegistry;
 use migrator_store::StateStore;
 use state::{DesktopApp, WorkspaceTab};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-impl eframe::App for DesktopApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_runtime_and_events(ctx);
+impl SoftwareApp for DesktopApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _software_backend: &mut SoftwareBackend) {
+        let ctx = ui.ctx().clone();
+        self.poll_runtime_and_events(&ctx);
         let p = self.palette();
 
-        ui_workbench::render_topbar(self, ctx, &p);
-        ui_workbench::render_left_sidebar(self, ctx, &p);
+        ui_workbench::render_topbar(self, ui, &ctx, &p);
+        ui_workbench::render_left_sidebar(self, ui, &ctx, &p);
 
         egui::CentralPanel::default()
             .frame(
@@ -38,8 +43,7 @@ impl eframe::App for DesktopApp {
                     .fill(p.subtle)
                     .inner_margin(egui::Margin::same(10)),
             )
-            .show(ctx, |ui| {
-                // Workspace tab bar
+            .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.selectable_value(
                         &mut self.active_tab,
@@ -68,27 +72,27 @@ impl eframe::App for DesktopApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.active_tab {
                         WorkspaceTab::Workbench => {
-                            ui_workbench::render_tab_workbench(self, ui, ctx, &p);
+                            ui_workbench::render_tab_workbench(self, ui, &ctx, &p);
                         }
                         WorkspaceTab::Monitor => {
                             ui_panels::render_tab_monitor(self, ui, &p);
                         }
                         WorkspaceTab::ReconDiff => {
-                            ui_panels::render_tab_recon_diff(self, ui, ctx, &p);
+                            ui_panels::render_tab_recon_diff(self, ui, &ctx, &p);
                         }
                         WorkspaceTab::Radar => {
-                            ui_panels::render_tab_radar(self, ui, ctx, &p);
+                            ui_panels::render_tab_radar(self, ui, &ctx, &p);
                         }
                         WorkspaceTab::Audit => {
-                            ui_panels::render_tab_audit(self, ui, ctx, &p);
+                            ui_panels::render_tab_audit(self, ui, &ctx, &p);
                         }
                     });
             });
 
-        ui_panels::render_modals_and_toasts(self, ctx, &p);
+        ui_panels::render_modals_and_toasts(self, &ctx, &p);
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _ctx: &egui::Context) {
         self.orchestrator.request_force_abort();
     }
 }
@@ -106,9 +110,6 @@ fn build_registry() -> Arc<ConnectorRegistry> {
     Arc::new(reg)
 }
 
-/// Resolve a writable directory for `migration_state.db` and AEAD key files.
-/// Prefers portable directory beside the executable if writable (ideal for green intranet USB/folder use),
-/// falling back cleanly to the OS user data directory when launched from read-only install dirs.
 fn resolve_writable_data_dir() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
@@ -166,7 +167,124 @@ fn os_user_data_dir() -> Option<PathBuf> {
     }
 }
 
-fn main() -> eframe::Result<()> {
+fn load_window_icon() -> Option<egui::IconData> {
+    let img = image::load_from_memory(include_bytes!("../icons/128x128.png")).ok()?;
+    let rgba = img.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(egui::IconData {
+        rgba: rgba.into_raw(),
+        width,
+        height,
+    })
+}
+
+fn write_crash_log(detail: &str) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("migrator_crash.log"));
+        }
+    }
+    candidates.push(std::env::temp_dir().join("migrator_crash.log"));
+    candidates
+        .into_iter()
+        .find(|path| std::fs::write(path, detail).is_ok())
+}
+
+fn report_fatal_error(title: &str, detail: &str) {
+    let log_path = write_crash_log(detail);
+    let full_msg = match &log_path {
+        Some(p) => format!("{detail}\n\n诊断日志已写入:\n{}", p.display()),
+        None => detail.to_string(),
+    };
+    eprintln!("[{title}] {full_msg}");
+    show_fatal_error_dialog(title, &full_msg);
+}
+
+#[cfg(target_os = "windows")]
+fn show_fatal_error_dialog(title: &str, body: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut std::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            utype: u32,
+        ) -> i32;
+    }
+
+    let text_w: Vec<u16> = OsStr::new(body).encode_wide().chain(Some(0)).collect();
+    let title_w: Vec<u16> = OsStr::new(title).encode_wide().chain(Some(0)).collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text_w.as_ptr(),
+            title_w.as_ptr(),
+            0x0000_0010, // MB_OK | MB_ICONERROR
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn show_fatal_error_dialog(_title: &str, _body: &str) {}
+
+fn run_desktop_app() -> Result<(), String> {
+    let rt = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("初始化多核 Tokio 运行时失败: {e}"))?,
+    );
+
+    let data_dir = resolve_writable_data_dir();
+    let state_db = data_dir.join("migration_state.db");
+    let store = Arc::new(
+        StateStore::open(&state_db)
+            .map_err(|e| format!("打开 SQLite 状态库失败 ({}): {e}", state_db.display()))?,
+    );
+    let registry = build_registry();
+    let default_backup_dir = data_dir.join("backups");
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Hetero DB Migrator — 异构数据库高速迁移与归档工作台 (Pure Rust CPU)")
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([1024.0, 680.0])
+        .with_resizable(true);
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+
+    let mut settings = SoftwareBackendAppConfiguration::new();
+    settings.viewport_builder = viewport;
+
+    run_app_with_software_backend(settings, move |ctx| {
+        let font_path = fonts::configure_cjk_fonts(&ctx);
+        let app = DesktopApp::new(
+            Arc::clone(&rt),
+            Arc::clone(&store),
+            Arc::clone(&registry),
+            default_backup_dir.clone(),
+            font_path,
+        );
+        app.palette().apply(&ctx);
+        app
+    })
+    .map_err(|e| format!("原生窗口或 CPU 渲染后端启动失败: {e:?}"))
+}
+
+fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let detail = format!("程序运行发生未捕获异常 (Panic)\n位置: {loc}\n详情: {info}");
+        report_fatal_error("Hetero DB Migrator 启动/运行异常", &detail);
+    }));
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -174,42 +292,8 @@ fn main() -> eframe::Result<()> {
         )
         .init();
 
-    let rt = Arc::new(
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("Failed to initialize multi-threaded Tokio runtime"),
-    );
-
-    let data_dir = resolve_writable_data_dir();
-    let state_db = data_dir.join("migration_state.db");
-    let store = Arc::new(StateStore::open(&state_db).expect("Failed to open SQLite state store"));
-    let registry = build_registry();
-    let default_backup_dir = data_dir.join("backups");
-
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Hetero DB Migrator — 异构数据库高速迁移与归档工作台 (Pure Rust)")
-        .with_inner_size([1440.0, 900.0])
-        .with_min_inner_size([1024.0, 680.0]);
-
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/128x128.png")) {
-        viewport = viewport.with_icon(Arc::new(icon));
+    if let Err(err) = run_desktop_app() {
+        report_fatal_error("Hetero DB Migrator 启动失败", &err);
+        std::process::exit(1);
     }
-
-    let native_options = eframe::NativeOptions {
-        viewport,
-        renderer: eframe::Renderer::Wgpu,
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        "Hetero DB Migrator",
-        native_options,
-        Box::new(move |cc| {
-            let font_path = fonts::configure_cjk_fonts(&cc.egui_ctx);
-            let app = DesktopApp::new(rt, store, registry, default_backup_dir, font_path);
-            app.palette().apply(&cc.egui_ctx);
-            Ok(Box::new(app))
-        }),
-    )
 }

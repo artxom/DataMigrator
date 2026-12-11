@@ -4,7 +4,7 @@
 use crate::state::{DesktopApp, PendingConfirm, ToastKind, WorkspaceTab};
 use crate::theme::ThemePalette;
 use connector_local_file::validate_local_dir;
-use eframe::egui::{self, Color32, RichText};
+use egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 use migrator_model::{ConversionSeverity, EnvTag, JobMode};
 
@@ -18,16 +18,21 @@ const TRANSFORM_CHOICES: &[(&str, &str)] = &[
     ("STRIP_NUL", "清洗 0x00"),
 ];
 
-pub fn render_topbar(app: &mut DesktopApp, ctx: &egui::Context, p: &ThemePalette) {
-    egui::TopBottomPanel::top("global_topbar")
-        .exact_height(46.0)
+pub fn render_topbar(
+    app: &mut DesktopApp,
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    p: &ThemePalette,
+) {
+    egui::Panel::top("global_topbar")
+        .exact_size(46.0)
         .frame(
             egui::Frame::new()
                 .fill(p.surface)
                 .stroke(egui::Stroke::new(1.0_f32, p.border))
                 .inner_margin(egui::Margin::symmetric(12, 6)),
         )
-        .show(ctx, |ui| {
+        .show_inside(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 // Brand + Pure Rust Native Badge
                 p.pill_badge(ui, "⇄", p.brand, Color32::WHITE);
@@ -39,7 +44,7 @@ pub fn render_topbar(app: &mut DesktopApp, ctx: &egui::Context, p: &ThemePalette
                 );
                 p.pill_badge(
                     ui,
-                    &format!("Pure Rust · {} 核", app.cpu_count),
+                    &format!("Pure Rust CPU · {} 核", app.cpu_count),
                     p.brand_soft,
                     p.brand,
                 );
@@ -144,19 +149,24 @@ pub fn render_topbar(app: &mut DesktopApp, ctx: &egui::Context, p: &ThemePalette
         });
 }
 
-pub fn render_left_sidebar(app: &mut DesktopApp, ctx: &egui::Context, p: &ThemePalette) {
-    egui::SidePanel::left("resource_explorer")
+pub fn render_left_sidebar(
+    app: &mut DesktopApp,
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    p: &ThemePalette,
+) {
+    egui::Panel::left("resource_explorer")
         .resizable(true)
-        .default_width(290.0)
-        .min_width(240.0)
-        .max_width(440.0)
+        .default_size(290.0)
+        .min_size(240.0)
+        .max_size(440.0)
         .frame(
             egui::Frame::new()
                 .fill(p.surface)
                 .stroke(egui::Stroke::new(1.0_f32, p.border))
                 .inner_margin(egui::Margin::same(10)),
         )
-        .show(ctx, |ui| {
+        .show_inside(ui, |ui| {
             // Section 1: Saved Connections
             ui.horizontal(|ui| {
                 ui.label(RichText::new("数据库连接").strong().size(13.5));

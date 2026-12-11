@@ -1,7 +1,6 @@
 //! Cross-platform OS CJK font loader for crisp Chinese/UTF-8 rendering in `egui`
 //! without bloating the standalone binary or requiring internet access.
 
-use eframe::egui;
 use std::path::{Path, PathBuf};
 
 /// Configure `egui` font definitions by prepending the best available native OS CJK font

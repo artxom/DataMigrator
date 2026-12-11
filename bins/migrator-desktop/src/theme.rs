@@ -1,6 +1,6 @@
 //! Polished enterprise Light/Dark theme palette and visual helpers for `egui`.
 
-use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
+use egui::{self, Color32, CornerRadius, Margin, Stroke};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ThemePalette {
@@ -87,12 +87,12 @@ impl ThemePalette {
         visuals.widgets.active.corner_radius = CornerRadius::same(5);
         visuals.window_corner_radius = CornerRadius::same(8);
 
-        let mut style = (*ctx.style()).clone();
+        let mut style = (*ctx.global_style()).clone();
         style.visuals = visuals;
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         style.spacing.button_padding = egui::vec2(10.0, 5.0);
         style.spacing.window_margin = Margin::same(12);
-        ctx.set_style(style);
+        ctx.set_global_style(style);
     }
 
     pub fn card_frame(&self) -> egui::Frame {

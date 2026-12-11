@@ -10,8 +10,8 @@
 
 ## 核心特性
 
-- **100% 纯 Rust 原生桌面端 (`hetero-db-migrator`) + 无头 CLI (`migrator-app`) 双形态**：
-  - **纯离线绿色单文件**：基于 `eframe`/`egui` + `wgpu`（Windows DX12 及无显卡 VDI/RDP 自动回退至系统自带 WARP 软件渲染、macOS Metal、Linux Vulkan/GLES），**零 WebView2、零浏览器依赖、零本地端口监听、无需管理员权限**，内网断网电脑下载单个 `.exe` 双击即开。
+- **100% 纯 Rust 纯 CPU 渲染单文件桌面端 (`hetero-db-migrator`) + 无头 CLI (`migrator-app`) 双形态**：
+  - **内网虚拟机零依赖绿色单文件**：基于 `egui` + `egui_software_backend` + `softbuffer`（Windows 底层仅走 Win32 GDI BitBlt，macOS CoreGraphics，Linux X11/Wayland SHM），**零 WebView2、零 DirectX/Vulkan/OpenGL 显卡驱动依赖、零 `VCRUNTIME140.dll`（Windows 静态链接 CRT）、零本地端口监听、无需管理员权限**，任何无独显内网虚拟机（VMware / Hyper-V / 桌面云 / RDP）下载单个 `.exe` 双击即开；如遇环境异常自动写入 `migrator_crash.log` 并弹原生错误窗，绝不静默退出。
   - **零拷贝直连引擎**：GUI 直接通过内存 `Arc<MigrationOrchestrator>` 驱动原生多核 Tokio 迁移引擎，内置系统原生文件/文件夹选择对话框 (`rfd`) 与实时吞吐 MB/s 折线图；自动识别便携目录或系统用户目录存放 SQLite 状态库与 AEAD 密钥。
   - **无头 CLI (`migrator-app`)**：单文件免安装二进制，适用于 Linux 跳板机、定时调度（`run` / `recon` / `diff`）与 CI 自动化。
 - **四层自适应数据通道（Adaptive 4-Tier Data Plane）**：
@@ -80,7 +80,7 @@ cargo test --workspace
 ## GitHub Actions CI/CD 打包发布
 
 - **持续集成 (`.github/workflows/ci.yml`)**：每次 `push` / `PR` 自动运行格式检查、`clippy -D warnings`、全量单元测试/冒烟测试，并拉起真实 PostgreSQL 16 + MySQL 8.0 Service 容器执行异构 E2E 验证。
-- **多平台纯离线单文件发布 (`.github/workflows/release.yml`)**：推送语义化标签（如 `git tag v0.3.0 && git push origin v0.3.0`）自动构建并发布 GitHub Release（含 `SHA256SUMS.txt`）：
-  - **Windows x64**：单文件绿色直运 `.exe`（零 WebView2 / 免安装 / 无需管理员权限）+ 含 CLI 便携 `.zip`
+- **多平台纯离线单文件发布 (`.github/workflows/release.yml`)**：推送语义化标签（如 `git tag v0.4.0 && git push origin v0.4.0`）自动构建并发布 GitHub Release（含 `SHA256SUMS.txt`）：
+  - **Windows x64**：单文件绿色直运 `.exe`（纯 CPU 渲染 + 静态 CRT：零 WebView2 / 零 GPU 驱动 / 零 VC++ 运行库 / 免安装）+ 含 CLI 便携 `.zip`
   - **macOS (Apple Silicon & Intel)**：原生 `.dmg` 安装镜像 + `.app.tar.gz` + CLI `.tar.gz`
   - **Linux x64**：纯 Rust 原生桌面端 + CLI `.tar.gz`（零 WebKitGTK 依赖）

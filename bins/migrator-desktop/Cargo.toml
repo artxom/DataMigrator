@@ -3,7 +3,7 @@ name = "migrator-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Pure Rust Native GUI Desktop Workbench for Hetero DB Migrator (Zero WebView2, Single-File)"
+description = "Pure Rust CPU-Rendered Native Desktop Workbench (Zero WebView2, Zero GPU/DX12/OpenGL, Air-Gapped VM Ready)"
 
 [[bin]]
 name = "hetero-db-migrator"
@@ -27,8 +27,12 @@ open = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
-eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
-egui_extras = "0.31"
+egui = { version = "0.34", features = ["default_fonts"] }
+egui_extras = "0.34"
+egui-winit = { version = "0.34", default-features = false, features = ["clipboard", "links", "x11", "wayland"] }
+egui_software_backend = { version = "0.0.3", features = ["winit"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+winit = "0.30"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio", "common-controls-v6"] }
 
 [target.'cfg(windows)'.build-dependencies]
