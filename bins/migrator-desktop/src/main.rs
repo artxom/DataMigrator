@@ -1,94 +1,95 @@
-//! Hetero DB Migrator — Tauri v2 Native Desktop Application.
+//! Hetero DB Migrator — Pure Rust Native GUI Desktop Workbench.
 //!
-//! Architecture:
-//! - Data Plane: 100% native multi-threaded Rust engine (Tokio + native TCP/COPY/SQL drivers +
-//!   direct OS disk/memory I/O). Zero migration payload bytes ever enter the WebView.
-//! - Control Plane: Embedded `127.0.0.1:<ephemeral_port>` Axum BFF inside the same process,
-//!   displayed inside a native OS WebView window (WKWebView / WebView2 / WebKitGTK) with
-//!   native OS folder/file dialogs via `tauri-plugin-dialog`.
+//! Zero WebView2, Zero Chromium, Zero Electron, Zero local HTTP port, Zero internet required:
+//! - Single standalone executable (~12–16 MB) ready for air-gapped enterprise intranet PCs.
+//! - Direct in-process `Arc<...>` binding to the multi-core Rust `MigrationOrchestrator`.
+//! - `eframe` / `egui` + `wgpu` backend (DirectX 12 with Microsoft WARP software fallback on
+//!   Windows VDI/RDP, Metal on macOS, Vulkan/GLES on Linux).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod fonts;
+mod state;
+mod theme;
+mod ui_panels;
+mod ui_workbench;
 
 use connector_mysql::MysqlConnector;
 use connector_postgres::PostgresConnector;
 use connector_sqlite::SqliteConnector;
-use migrator_server::{bind_local_server, AppState, DesktopBridge};
+use eframe::egui;
 use migrator_spi::ConnectorRegistry;
 use migrator_store::StateStore;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_dialog::DialogExt;
-use tokio::sync::oneshot;
+use state::{DesktopApp, WorkspaceTab};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-struct TauriDesktopBridge {
-    app_handle: AppHandle,
-    backup_dir: PathBuf,
-}
+impl eframe::App for DesktopApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_runtime_and_events(ctx);
+        let p = self.palette();
 
-#[async_trait::async_trait]
-impl DesktopBridge for TauriDesktopBridge {
-    async fn pick_directory(
-        &self,
-        initial_dir: Option<PathBuf>,
-    ) -> Result<Option<PathBuf>, String> {
-        let mut builder = self
-            .app_handle
-            .dialog()
-            .file()
-            .set_title("选择本地分片归档目录");
-        if let Some(dir) = initial_dir.filter(|p| p.exists()) {
-            let start_dir = if dir.is_file() {
-                dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir)
-            } else {
-                dir
-            };
-            builder = builder.set_directory(start_dir);
-        }
+        ui_workbench::render_topbar(self, ctx, &p);
+        ui_workbench::render_left_sidebar(self, ctx, &p);
 
-        let (tx, rx) = oneshot::channel();
-        builder.pick_folder(move |picked| {
-            let result = picked.and_then(|fp| fp.into_path().ok());
-            let _ = tx.send(result);
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(p.subtle)
+                    .inner_margin(egui::Margin::same(10)),
+            )
+            .show(ctx, |ui| {
+                // Workspace tab bar
+                ui.horizontal(|ui| {
+                    ui.selectable_value(
+                        &mut self.active_tab,
+                        WorkspaceTab::Workbench,
+                        "任务配置与字段映射",
+                    );
+                    let mon_label = if self.telemetry.is_running {
+                        format!("运行监控 ({} 活跃)", self.telemetry.active_shards.len())
+                    } else {
+                        "运行监控".to_string()
+                    };
+                    ui.selectable_value(&mut self.active_tab, WorkspaceTab::Monitor, mon_label);
+                    ui.selectable_value(
+                        &mut self.active_tab,
+                        WorkspaceTab::ReconDiff,
+                        "数据轧差与结构比对",
+                    );
+                    ui.selectable_value(&mut self.active_tab, WorkspaceTab::Radar, "服务端会话");
+                    ui.selectable_value(&mut self.active_tab, WorkspaceTab::Audit, "操作审计");
+                });
+                ui.separator();
+                ui.add_space(4.0);
 
-        rx.await.map_err(|_| "目录选择对话框被意外中断".to_string())
+                egui::ScrollArea::vertical()
+                    .id_salt("main_workspace_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match self.active_tab {
+                        WorkspaceTab::Workbench => {
+                            ui_workbench::render_tab_workbench(self, ui, ctx, &p);
+                        }
+                        WorkspaceTab::Monitor => {
+                            ui_panels::render_tab_monitor(self, ui, &p);
+                        }
+                        WorkspaceTab::ReconDiff => {
+                            ui_panels::render_tab_recon_diff(self, ui, ctx, &p);
+                        }
+                        WorkspaceTab::Radar => {
+                            ui_panels::render_tab_radar(self, ui, ctx, &p);
+                        }
+                        WorkspaceTab::Audit => {
+                            ui_panels::render_tab_audit(self, ui, ctx, &p);
+                        }
+                    });
+            });
+
+        ui_panels::render_modals_and_toasts(self, ctx, &p);
     }
 
-    async fn pick_sqlite_file(
-        &self,
-        initial_dir: Option<PathBuf>,
-    ) -> Result<Option<PathBuf>, String> {
-        let mut builder = self
-            .app_handle
-            .dialog()
-            .file()
-            .set_title("选择 SQLite 数据库文件")
-            .add_filter("SQLite 数据库", &["db", "sqlite", "sqlite3"]);
-        if let Some(path) = initial_dir.filter(|p| p.exists()) {
-            let start_dir = if path.is_file() {
-                path.parent().map(|p| p.to_path_buf()).unwrap_or(path)
-            } else {
-                path
-            };
-            builder = builder.set_directory(start_dir);
-        }
-
-        let (tx, rx) = oneshot::channel();
-        builder.pick_file(move |picked| {
-            let result = picked.and_then(|fp| fp.into_path().ok());
-            let _ = tx.send(result);
-        });
-
-        rx.await.map_err(|_| "文件选择对话框被意外中断".to_string())
-    }
-
-    async fn open_in_file_manager(&self, path: PathBuf) -> Result<(), String> {
-        open::that_detached(&path).map_err(|e| format!("无法打开本地文件管理器: {e}"))
-    }
-
-    fn default_backup_dir(&self) -> Option<PathBuf> {
-        Some(self.backup_dir.clone())
+    fn on_exit(&mut self) {
+        self.orchestrator.request_force_abort();
     }
 }
 
@@ -105,22 +106,67 @@ fn build_registry() -> Arc<ConnectorRegistry> {
     Arc::new(reg)
 }
 
-fn ensure_private_dir(dir: &PathBuf) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+/// Resolve a writable directory for `migration_state.db` and AEAD key files.
+/// Prefers portable directory beside the executable if writable (ideal for green intranet USB/folder use),
+/// falling back cleanly to the OS user data directory when launched from read-only install dirs.
+fn resolve_writable_data_dir() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let inside_app_bundle = exe_dir.to_string_lossy().contains(".app/Contents/MacOS");
+            if !inside_app_bundle && is_dir_writable(exe_dir) {
+                return exe_dir.to_path_buf();
+            }
+        }
+    }
+
+    let fallback =
+        os_user_data_dir().unwrap_or_else(|| std::env::temp_dir().join("hetero-db-migrator"));
+    let _ = std::fs::create_dir_all(&fallback);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o700));
     }
-    Ok(())
+    fallback
 }
 
-struct DesktopRuntimeGuard {
-    shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
-    state: AppState,
+fn is_dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(".migrator_write_probe.tmp");
+    if std::fs::write(&probe, b"ok").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
 }
 
-fn main() {
+fn os_user_data_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("HeteroDBMigrator"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|p| p.join("Library/Application Support/HeteroDBMigrator"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|p| p.join(".local/share"))
+            })
+            .map(|p| p.join("hetero-db-migrator"))
+    }
+}
+
+fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -128,91 +174,42 @@ fn main() {
         )
         .init();
 
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            // 1. Resolve writable OS application data directory (safe inside /Applications & Program Files)
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("hetero-db-migrator"));
-            ensure_private_dir(&data_dir)?;
+    let rt = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Failed to initialize multi-threaded Tokio runtime"),
+    );
 
-            // User-friendly default backup folder in Documents when available
-            let backup_dir = app
-                .path()
-                .document_dir()
-                .map(|d| d.join("HeteroDBMigrator-Backups"))
-                .unwrap_or_else(|_| data_dir.join("backups"));
+    let data_dir = resolve_writable_data_dir();
+    let state_db = data_dir.join("migration_state.db");
+    let store = Arc::new(StateStore::open(&state_db).expect("Failed to open SQLite state store"));
+    let registry = build_registry();
+    let default_backup_dir = data_dir.join("backups");
 
-            let state_db_path = data_dir.join("migration_state.db");
-            let store = Arc::new(StateStore::open(&state_db_path)?);
-            let registry = build_registry();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Hetero DB Migrator — 异构数据库高速迁移与归档工作台 (Pure Rust)")
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([1024.0, 680.0]);
 
-            let bridge = Arc::new(TauriDesktopBridge {
-                app_handle: app.handle().clone(),
-                backup_dir,
-            });
-            let state = AppState::new(store, registry).with_desktop_bridge(bridge);
-            state.orchestrator.log(
-                "Tauri v2 原生桌面工作台已启动（原生多核 Rust 数据引擎 + 本地受保护控制面）。",
-            );
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/128x128.png")) {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
 
-            // 2. Bind local 127.0.0.1 ephemeral BFF server inside the same process
-            let (listener, local_addr, router) =
-                tauri::async_runtime::block_on(bind_local_server(0, state.clone()))?;
-            let url_str = format!("http://127.0.0.1:{}", local_addr.port());
-            tracing::info!("Hetero DB Migrator Desktop BFF listening on {}", url_str);
+    let native_options = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
 
-            let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-            tauri::async_runtime::spawn(async move {
-                let server = axum::serve(listener, router).with_graceful_shutdown(async move {
-                    let _ = shutdown_rx.await;
-                });
-                if let Err(e) = server.await {
-                    tracing::error!("Embedded BFF server error: {e}");
-                }
-            });
-
-            app.manage(DesktopRuntimeGuard {
-                shutdown_tx: Mutex::new(Some(shutdown_tx)),
-                state,
-            });
-
-            // 3. Register standard macOS application menu so Cmd+C / Cmd+V / Cmd+A work in WKWebView
-            #[cfg(target_os = "macos")]
-            {
-                let menu = tauri::menu::Menu::default(app.handle())?;
-                app.set_menu(menu)?;
-            }
-
-            // 4. Open native OS WebView window pointing strictly to our same-origin 127.0.0.1 BFF
-            let parsed_url = url_str
-                .parse::<tauri::Url>()
-                .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed_url))
-                .title("Hetero DB Migrator — 异构数据库高速迁移与归档工作台")
-                .inner_size(1440.0, 900.0)
-                .min_inner_size(1024.0, 680.0)
-                .center()
-                .resizable(true)
-                .build()?;
-
-            Ok(())
-        })
-        .build(tauri::generate_context!())
-        .expect("Failed to build Hetero DB Migrator Tauri v2 desktop application");
-
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
-            if let Some(guard) = app_handle.try_state::<DesktopRuntimeGuard>() {
-                guard.state.orchestrator.request_force_abort();
-                if let Ok(mut tx_lock) = guard.shutdown_tx.lock() {
-                    if let Some(tx) = tx_lock.take() {
-                        let _ = tx.send(());
-                    }
-                }
-            }
-        }
-    });
+    eframe::run_native(
+        "Hetero DB Migrator",
+        native_options,
+        Box::new(move |cc| {
+            let font_path = fonts::configure_cjk_fonts(&cc.egui_ctx);
+            let app = DesktopApp::new(rt, store, registry, default_backup_dir, font_path);
+            app.palette().apply(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
+    )
 }

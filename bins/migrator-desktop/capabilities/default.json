@@ -1,9 +1,0 @@
-{
-  "identifier": "default",
-  "description": "Default desktop capabilities for Hetero DB Migrator",
-  "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "dialog:default"
-  ]
-}

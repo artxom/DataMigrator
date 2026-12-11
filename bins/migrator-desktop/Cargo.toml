@@ -3,23 +3,33 @@ name = "migrator-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Tauri v2 Native Desktop Workbench for Hetero DB Migrator"
+description = "Pure Rust Native GUI Desktop Workbench for Hetero DB Migrator (Zero WebView2, Single-File)"
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
+[[bin]]
+name = "hetero-db-migrator"
+path = "src/main.rs"
 
 [dependencies]
+migrator-model = { workspace = true }
 migrator-spi = { workspace = true }
+migrator-type-system = { workspace = true }
 migrator-store = { workspace = true }
-migrator-server = { workspace = true }
+migrator-orchestrator = { workspace = true }
 connector-postgres = { workspace = true }
 connector-mysql = { workspace = true }
 connector-sqlite = { workspace = true }
-async-trait = { workspace = true }
-axum = { workspace = true }
+connector-local-file = { workspace = true }
+
 tokio = { workspace = true }
+serde_json = { workspace = true }
+num_cpus = { workspace = true }
+open = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-open = { workspace = true }
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
+
+eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+egui_extras = "0.31"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
