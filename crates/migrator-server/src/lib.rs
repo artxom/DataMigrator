@@ -29,9 +29,33 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::net::TcpListener;
+
+/// Optional host desktop bridge implemented by the Tauri v2 desktop shell.
+/// Headless CLI / browser mode leaves this as `None`.
+#[async_trait::async_trait]
+pub trait DesktopBridge: Send + Sync {
+    /// Open native OS folder picker dialog. Returns `Ok(None)` if cancelled.
+    async fn pick_directory(&self, initial_dir: Option<PathBuf>)
+        -> Result<Option<PathBuf>, String>;
+
+    /// Open native OS file picker dialog for SQLite database files.
+    async fn pick_sqlite_file(
+        &self,
+        initial_dir: Option<PathBuf>,
+    ) -> Result<Option<PathBuf>, String>;
+
+    /// Open a local directory in the OS native file manager (Finder / Explorer / File Manager).
+    async fn open_in_file_manager(&self, path: PathBuf) -> Result<(), String>;
+
+    /// Optional user-friendly default backup directory for desktop installations.
+    fn default_backup_dir(&self) -> Option<PathBuf> {
+        None
+    }
+}
 
 #[derive(RustEmbed)]
 #[folder = "../../web"]
@@ -43,6 +67,7 @@ pub struct AppState {
     pub registry: Arc<ConnectorRegistry>,
     pub orchestrator: Arc<MigrationOrchestrator>,
     pub session_mgr: Arc<LocalSessionManager>,
+    pub desktop_bridge: Option<Arc<dyn DesktopBridge>>,
 }
 
 impl AppState {
@@ -55,7 +80,13 @@ impl AppState {
             registry,
             orchestrator,
             session_mgr: Arc::new(LocalSessionManager::new(secret)),
+            desktop_bridge: None,
         }
+    }
+
+    pub fn with_desktop_bridge(mut self, bridge: Arc<dyn DesktopBridge>) -> Self {
+        self.desktop_bridge = Some(bridge);
+        self
     }
 }
 
@@ -85,6 +116,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/radar/query", post(handle_radar_query))
         .route("/api/radar/cancel_pid", post(handle_radar_cancel))
         .route("/api/session/save", post(handle_save_session))
+        .route("/api/system/pick_directory", post(handle_pick_directory))
+        .route(
+            "/api/system/pick_sqlite_file",
+            post(handle_pick_sqlite_file),
+        )
+        .route("/api/system/open_path", post(handle_open_path))
         .fallback(get(handle_static_asset))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(
@@ -260,11 +297,17 @@ async fn handle_bootstrap(
         .store
         .get_latest_job_shards()
         .unwrap_or((None, Vec::new()));
-    let default_backup = state.store.app_dir().join("backups");
+    let default_backup = state
+        .desktop_bridge
+        .as_ref()
+        .and_then(|b| b.default_backup_dir())
+        .unwrap_or_else(|| state.store.app_dir().join("backups"));
 
     json_ok(json!({
         "ok": true,
         "csrf_token": csrf_token,
+        "desktop_mode": state.desktop_bridge.is_some(),
+        "app_version": env!("CARGO_PKG_VERSION"),
         "cpu_count": num_cpus::get().max(2),
         "default_backup_dir": default_backup.to_string_lossy(),
         "dialects": state.registry.list_capabilities(),
@@ -1324,6 +1367,92 @@ async fn handle_save_session(
     }
 }
 
+#[derive(Deserialize)]
+struct SystemPathReq {
+    #[serde(default)]
+    initial_dir: String,
+    #[serde(default)]
+    path: String,
+}
+
+async fn handle_pick_directory(
+    State(state): State<AppState>,
+    Json(payload): Json<SystemPathReq>,
+) -> Response {
+    let Some(bridge) = state.desktop_bridge.as_ref() else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "当前为无头/浏览器模式，请直接输入目录路径或使用桌面版应用",
+            None,
+        );
+    };
+    let initial = if payload.initial_dir.trim().is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(payload.initial_dir.trim()))
+    };
+    match bridge.pick_directory(initial).await {
+        Ok(selected) => json_ok(json!({
+            "ok": true,
+            "path": selected.map(|p| p.to_string_lossy().to_string()),
+        })),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &e, None),
+    }
+}
+
+async fn handle_pick_sqlite_file(
+    State(state): State<AppState>,
+    Json(payload): Json<SystemPathReq>,
+) -> Response {
+    let Some(bridge) = state.desktop_bridge.as_ref() else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "当前为无头/浏览器模式，请直接输入 SQLite 文件路径或使用桌面版应用",
+            None,
+        );
+    };
+    let initial = if payload.initial_dir.trim().is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(payload.initial_dir.trim()))
+    };
+    match bridge.pick_sqlite_file(initial).await {
+        Ok(selected) => json_ok(json!({
+            "ok": true,
+            "path": selected.map(|p| p.to_string_lossy().to_string()),
+        })),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &e, None),
+    }
+}
+
+async fn handle_open_path(
+    State(state): State<AppState>,
+    Json(payload): Json<SystemPathReq>,
+) -> Response {
+    let Some(bridge) = state.desktop_bridge.as_ref() else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "当前为无头/浏览器模式，仅桌面版支持一键打开本地文件管理器",
+            None,
+        );
+    };
+    let validated = match validate_local_dir(&payload.path) {
+        Ok(p) => p,
+        Err(e) => return map_err_response(e),
+    };
+    if let Err(e) = std::fs::create_dir_all(&validated) {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            &format!("无法创建或访问目录: {e}"),
+            None,
+        );
+    }
+    match bridge.open_in_file_manager(validated).await {
+        Ok(()) => json_ok(json!({ "ok": true })),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &e, None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1537,5 +1666,156 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(evil.status(), StatusCode::NOT_FOUND);
+    }
+
+    struct MockDesktopBridge {
+        base_dir: PathBuf,
+    }
+
+    #[async_trait::async_trait]
+    impl DesktopBridge for MockDesktopBridge {
+        async fn pick_directory(
+            &self,
+            _initial_dir: Option<PathBuf>,
+        ) -> Result<Option<PathBuf>, String> {
+            Ok(Some(self.base_dir.join("picked_archive")))
+        }
+
+        async fn pick_sqlite_file(
+            &self,
+            _initial_dir: Option<PathBuf>,
+        ) -> Result<Option<PathBuf>, String> {
+            Ok(Some(self.base_dir.join("sample.sqlite")))
+        }
+
+        async fn open_in_file_manager(&self, path: PathBuf) -> Result<(), String> {
+            if path.exists() {
+                Ok(())
+            } else {
+                Err("path does not exist".into())
+            }
+        }
+
+        fn default_backup_dir(&self) -> Option<PathBuf> {
+            Some(self.base_dir.join("desktop_backups"))
+        }
+    }
+
+    #[tokio::test]
+    async fn test_desktop_bridge_endpoints_and_csrf_protection() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(StateStore::open(dir.path().join("state.db")).unwrap());
+        let mut reg = ConnectorRegistry::new();
+        reg.register(Arc::new(SqliteConnector::new()));
+        let state =
+            AppState::new(store, Arc::new(reg)).with_desktop_bridge(Arc::new(MockDesktopBridge {
+                base_dir: dir.path().to_path_buf(),
+            }));
+        let app = build_router(state);
+
+        // 1. POST /api/system/pick_directory without CSRF must be 403
+        let blocked = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/system/pick_directory")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+
+        // 2. Bootstrap reports desktop_mode = true and custom default_backup_dir
+        let boot = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/bootstrap")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let sid_pair = boot
+            .headers()
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        let boot_json = read_json(boot).await;
+        assert_eq!(boot_json["desktop_mode"], true);
+        assert!(boot_json["default_backup_dir"]
+            .as_str()
+            .unwrap()
+            .ends_with("desktop_backups"));
+        let csrf = boot_json["csrf_token"].as_str().unwrap().to_string();
+
+        // 3. Authenticated pick_directory & pick_sqlite_file & open_path succeed
+        let pick_dir = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/system/pick_directory")
+                    .header(CONTENT_TYPE, "application/json")
+                    .header(COOKIE, &sid_pair)
+                    .header("X-CSRF-Token", &csrf)
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pick_dir.status(), StatusCode::OK);
+        let dir_json = read_json(pick_dir).await;
+        assert!(dir_json["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("picked_archive"));
+
+        let pick_sql = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/system/pick_sqlite_file")
+                    .header(CONTENT_TYPE, "application/json")
+                    .header(COOKIE, &sid_pair)
+                    .header("X-CSRF-Token", &csrf)
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pick_sql.status(), StatusCode::OK);
+        assert!(read_json(pick_sql).await["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("sample.sqlite"));
+
+        let open_dir = dir.path().join("open_target");
+        let open_resp = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/system/open_path")
+                    .header(CONTENT_TYPE, "application/json")
+                    .header(COOKIE, &sid_pair)
+                    .header("X-CSRF-Token", &csrf)
+                    .body(Body::from(
+                        json!({ "path": open_dir.to_string_lossy() }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(open_resp.status(), StatusCode::OK);
+        assert!(open_dir.exists());
     }
 }

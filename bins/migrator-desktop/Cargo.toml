@@ -1,0 +1,25 @@
+[package]
+name = "migrator-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tauri v2 Native Desktop Workbench for Hetero DB Migrator"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+migrator-spi = { workspace = true }
+migrator-store = { workspace = true }
+migrator-server = { workspace = true }
+connector-postgres = { workspace = true }
+connector-mysql = { workspace = true }
+connector-sqlite = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+open = { workspace = true }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"

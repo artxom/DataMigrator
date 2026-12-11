@@ -1,4 +1,4 @@
-name: Release Multi-Platform Single-File Binaries
+name: Release Multi-Platform Desktop (Tauri v2) & CLI Binaries
 
 on:
   push:
@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v0.1.0)"
+        description: "Release tag name (e.g. v0.2.0)"
         required: false
-        default: "v0.1.0-manual"
+        default: "v0.2.0-manual"
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build (${{ matrix.target }})
+  build-cli:
+    name: CLI Binary (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -25,19 +25,15 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bin_name: migrator-app.exe
-            archive_ext: zip
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             bin_name: migrator-app
-            archive_ext: tar.gz
           - os: macos-latest
             target: aarch64-apple-darwin
             bin_name: migrator-app
-            archive_ext: tar.gz
           - os: macos-latest
             target: x86_64-apple-darwin
             bin_name: migrator-app
-            archive_ext: tar.gz
 
     steps:
       - uses: actions/checkout@v4
@@ -48,48 +44,163 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
+          key: release-cli-${{ matrix.target }}
 
-      - name: Build single-file release binary
+      - name: Build headless CLI single-file binary
         run: cargo build --release --locked --bin migrator-app --target ${{ matrix.target }}
 
-      - name: Package Unix tar.gz artifact
+      - name: Package Unix CLI tar.gz
         if: runner.os != 'Windows'
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME:-${{ inputs.tag }}}"
-          STAGE="hetero-db-migrator-${VERSION}-${{ matrix.target }}"
+          STAGE="hetero-db-migrator-cli-${VERSION}-${{ matrix.target }}"
           mkdir -p "dist/${STAGE}"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "dist/${STAGE}/"
           cp README.md LICENSE "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
 
-      - name: Package Windows zip artifact
+      - name: Package Windows CLI zip
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "${{ inputs.tag }}" }
-          $stage = "hetero-db-migrator-$version-${{ matrix.target }}"
+          $stage = "hetero-db-migrator-cli-$version-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path "dist/$stage" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "dist/$stage/"
           Copy-Item "README.md", "LICENSE" "dist/$stage/"
           Compress-Archive -Path "dist/$stage/*" -DestinationPath "dist/$stage.zip" -Force
 
-      - name: Upload build artifact
+      - name: Upload CLI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.target }}
+          name: cli-${{ matrix.target }}
           path: |
             dist/*.tar.gz
             dist/*.zip
 
+  build-desktop:
+    name: Desktop Tauri v2 (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: msi,nsis
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: dmg,app
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: dmg,app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-desktop-${{ matrix.target }}
+
+      - name: Install Linux Tauri v2 bundle dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            rpm
+
+      - name: Build Tauri v2 native desktop installers
+        working-directory: bins/migrator-desktop
+        env:
+          CI: "true"
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx --yes @tauri-apps/cli@2 build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+
+      - name: Stage macOS desktop bundles (.dmg & .app.tar.gz)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME:-${{ inputs.tag }}}"
+          BUNDLE_DIR="target/${{ matrix.target }}/release/bundle"
+          mkdir -p dist-desktop
+          DMG=$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)
+          if [ -n "${DMG}" ]; then
+            cp "${DMG}" "dist-desktop/Hetero-DB-Migrator-${VERSION}-${{ matrix.target }}.dmg"
+          fi
+          APP=$(find "${BUNDLE_DIR}/macos" -maxdepth 1 -name '*.app' | head -n 1)
+          if [ -n "${APP}" ]; then
+            tar -C "${BUNDLE_DIR}/macos" -czf "dist-desktop/Hetero-DB-Migrator-${VERSION}-${{ matrix.target }}.app.tar.gz" "$(basename "${APP}")"
+          fi
+          ls -lh dist-desktop/
+
+      - name: Stage Linux desktop bundles (.deb, .rpm, .AppImage)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME:-${{ inputs.tag }}}"
+          BUNDLE_DIR="target/${{ matrix.target }}/release/bundle"
+          mkdir -p dist-desktop
+          DEB=$(find "${BUNDLE_DIR}/deb" -maxdepth 1 -name '*.deb' 2>/dev/null | head -n 1 || true)
+          if [ -n "${DEB}" ]; then
+            cp "${DEB}" "dist-desktop/Hetero-DB-Migrator-${VERSION}-${{ matrix.target }}.deb"
+          fi
+          RPM=$(find "${BUNDLE_DIR}/rpm" -maxdepth 1 -name '*.rpm' 2>/dev/null | head -n 1 || true)
+          if [ -n "${RPM}" ]; then
+            cp "${RPM}" "dist-desktop/Hetero-DB-Migrator-${VERSION}-${{ matrix.target }}.rpm"
+          fi
+          APPIMG=$(find "${BUNDLE_DIR}/appimage" -maxdepth 1 -name '*.AppImage' 2>/dev/null | head -n 1 || true)
+          if [ -n "${APPIMG}" ]; then
+            cp "${APPIMG}" "dist-desktop/Hetero-DB-Migrator-${VERSION}-${{ matrix.target }}.AppImage"
+          fi
+          ls -lh dist-desktop/
+
+      - name: Stage Windows desktop installers (.msi & -setup.exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "${{ inputs.tag }}" }
+          $bundleDir = "target/${{ matrix.target }}/release/bundle"
+          New-Item -ItemType Directory -Force -Path "dist-desktop" | Out-Null
+          $msi = Get-ChildItem -Path "$bundleDir/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) {
+            Copy-Item $msi.FullName "dist-desktop/Hetero-DB-Migrator-$version-${{ matrix.target }}.msi"
+          }
+          $nsis = Get-ChildItem -Path "$bundleDir/nsis" -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($nsis) {
+            Copy-Item $nsis.FullName "dist-desktop/Hetero-DB-Migrator-$version-${{ matrix.target }}-setup.exe"
+          }
+          Get-ChildItem dist-desktop
+
+      - name: Upload Desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          path: dist-desktop/*
+
   publish-release:
     name: Generate SHA-256 Checksums & Publish GitHub Release
-    needs: build
+    needs: [build-cli, build-desktop]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download all platform artifacts
+      - name: Download all CLI and Desktop artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -98,7 +209,7 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: artifacts
         run: |
-          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -106,6 +217,4 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            artifacts/*.tar.gz
-            artifacts/*.zip
-            artifacts/SHA256SUMS.txt
+            artifacts/*

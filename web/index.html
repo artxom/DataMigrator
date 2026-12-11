@@ -13,6 +13,7 @@
       <div class="brand-group">
         <span class="brand-logo" aria-hidden="true">⇄</span>
         <h1 class="app-title">Hetero DB Migrator</h1>
+        <span class="badge-desktop" id="desktop-mode-badge" hidden>Desktop</span>
       </div>
 
       <!-- Compact Live Task Strip -->
@@ -167,7 +168,11 @@
               <div class="endpoint-fields">
                 <div class="field-item field-full">
                   <label for="local-dir-input">分片归档目录</label>
-                  <input type="text" id="local-dir-input" class="input-text" placeholder="输入本地文件夹绝对路径">
+                  <div class="input-with-actions">
+                    <input type="text" id="local-dir-input" class="input-text" placeholder="输入或选择本地文件夹路径">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-pick-local-dir" hidden>选择目录</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-open-local-dir" hidden>打开目录</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -676,7 +681,10 @@
           </div>
           <div class="field-item">
             <label for="conn-form-dbname">数据库名 / 文件路径</label>
-            <input type="text" id="conn-form-dbname" class="input-text" placeholder="postgres 或 /path/to.db" required>
+            <div class="input-with-actions">
+              <input type="text" id="conn-form-dbname" class="input-text" placeholder="postgres 或 /path/to.db" required>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-pick-sqlite-file" hidden>选择文件</button>
+            </div>
           </div>
           <div class="field-item">
             <label for="conn-form-schema">默认 Schema</label>

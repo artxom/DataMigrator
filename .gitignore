@@ -1,5 +1,6 @@
 # Rust build artifacts
 /target/
+bins/migrator-desktop/gen/
 **/*.rs.bk
 
 # Local runtime state & secrets (NEVER commit!)

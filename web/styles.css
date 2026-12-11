@@ -131,6 +131,37 @@ body {
   white-space: nowrap;
 }
 
+.badge-desktop {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  color: var(--brand-color);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.input-with-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.input-with-actions .input-text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.input-with-actions .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .topbar-telemetry {
   display: flex;
   align-items: center;

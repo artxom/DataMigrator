@@ -12,6 +12,7 @@ migrator-store = { workspace = true }
 migrator-orchestrator = { workspace = true }
 connector-local-file = { workspace = true }
 axum = { workspace = true }
+async-trait = { workspace = true }
 tower = { workspace = true }
 http = { workspace = true }
 rust-embed = { workspace = true }

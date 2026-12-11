@@ -5,6 +5,7 @@
 
 const state = {
   csrfToken: "",
+  desktopMode: false,
   dialects: [],
   connections: [],
   explorerTables: [],
@@ -375,7 +376,15 @@ function openConnectionModal(conn = null) {
   document.getElementById("conn-form-pwd").value = "";
   document.getElementById("conn-form-pwd").placeholder =
     conn && conn.has_password ? "已保存密码 (留空不变)" : "输入密码";
+  updateSqlitePickerVisibility();
   document.getElementById("conn-dialog").showModal();
+}
+
+function updateSqlitePickerVisibility() {
+  const btn = document.getElementById("btn-pick-sqlite-file");
+  if (!btn) return;
+  const dbType = document.getElementById("conn-form-type").value;
+  btn.hidden = !(state.desktopMode && dbType === "SQLITE");
 }
 
 function collectModalConnectionForm() {
@@ -1071,7 +1080,57 @@ function bindEvents() {
   document.getElementById("conn-form-type").addEventListener("change", (e) => {
     const found = state.dialects.find((d) => d.db_kind === e.target.value);
     if (found) document.getElementById("conn-form-port").value = String(found.default_port);
+    updateSqlitePickerVisibility();
   });
+
+  const btnPickLocalDir = document.getElementById("btn-pick-local-dir");
+  if (btnPickLocalDir) {
+    btnPickLocalDir.addEventListener("click", async () => {
+      try {
+        const current = document.getElementById("local-dir-input").value.trim();
+        const res = await apiPost("/api/system/pick_directory", { initial_dir: current });
+        if (res.path) {
+          document.getElementById("local-dir-input").value = res.path;
+          updateLaunchSummary();
+          showToast("已选择归档目录", "success");
+        }
+      } catch (err) {
+        showToast(`选择目录失败: ${err.message}`, "error");
+      }
+    });
+  }
+
+  const btnOpenLocalDir = document.getElementById("btn-open-local-dir");
+  if (btnOpenLocalDir) {
+    btnOpenLocalDir.addEventListener("click", async () => {
+      const current = document.getElementById("local-dir-input").value.trim();
+      if (!current) {
+        showToast("请先指定本地归档目录", "error");
+        return;
+      }
+      try {
+        await apiPost("/api/system/open_path", { path: current });
+      } catch (err) {
+        showToast(`打开目录失败: ${err.message}`, "error");
+      }
+    });
+  }
+
+  const btnPickSqlite = document.getElementById("btn-pick-sqlite-file");
+  if (btnPickSqlite) {
+    btnPickSqlite.addEventListener("click", async () => {
+      try {
+        const current = document.getElementById("conn-form-dbname").value.trim();
+        const res = await apiPost("/api/system/pick_sqlite_file", { initial_dir: current });
+        if (res.path) {
+          document.getElementById("conn-form-dbname").value = res.path;
+          showToast("已选择 SQLite 文件", "success");
+        }
+      } catch (err) {
+        showToast(`选择文件失败: ${err.message}`, "error");
+      }
+    });
+  }
   document.getElementById("conn-form-env").addEventListener("change", (e) => {
     if (e.target.value === "PROD") document.getElementById("conn-form-readonly").checked = true;
   });
@@ -1141,7 +1200,16 @@ async function bootstrapApp() {
   try {
     const data = await apiGet("/api/bootstrap");
     state.csrfToken = data.csrf_token || "";
+    state.desktopMode = Boolean(data.desktop_mode);
     state.dialects = data.dialects || [];
+    if (state.desktopMode) {
+      const badge = document.getElementById("desktop-mode-badge");
+      if (badge) badge.hidden = false;
+      const pickBtn = document.getElementById("btn-pick-local-dir");
+      if (pickBtn) pickBtn.hidden = false;
+      const openBtn = document.getElementById("btn-open-local-dir");
+      if (openBtn) openBtn.hidden = false;
+    }
     state.connections = data.connections || [];
     state.logSeq = Number(data.log_seq || 0);
     state.shardsVersion = Number(data.shards_version || 0);

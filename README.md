@@ -3,14 +3,16 @@
 [![CI](https://github.com/artxom/DataMigrator/actions/workflows/ci.yml/badge.svg)](https://github.com/artxom/DataMigrator/actions/workflows/ci.yml)
 [![Release](https://github.com/artxom/DataMigrator/actions/workflows/release.yml/badge.svg)](https://github.com/artxom/DataMigrator/actions/workflows/release.yml)
 
-**单文件、零外部依赖、高吞吐异构数据库迁移、归档与核对工作台（Rust 全量重构版）**。  
+**原生桌面（Tauri v2）+ 无头 CLI 双形态、零外部依赖、高吞吐异构数据库迁移、归档与核对工作台（Rust 全量重构版）**。  
 完整吸收原 Python `dws_pg_migrator_v5` 全部能力，修复全部安全与一致性隐患，并通过可插拔 SPI Trait + 星型中间类型系统 (`CanonicalType` IR) + 四层自适应数据通道扩展为通用异构数据库底座。
 
 ---
 
 ## 核心特性
 
-- **单文件免安装分发**：`web/` 零构建原生前端通过 `rust-embed` 编译期嵌入，SQLite 3 通过 `rusqlite(bundled)` 静态链接，100% 纯 Rust 密码学，断网内网环境双击即用。
+- **原生桌面客户端（Tauri v2）+ 无头单文件 CLI 双形态**：
+  - **桌面端 (`migrator-desktop`)**：基于 Tauri v2 构建原生桌面窗口（macOS `.dmg`/`.app`、Windows `.msi`/`-setup.exe`、Linux `.deb`/`.rpm`/`.AppImage`），内置系统级原生文件夹/SQLite 文件选择器与一键打开归档目录。**控制面与数据面物理隔离**：全部并发分片、TCP/COPY 原始字节流、脱敏转换与本地 SSD 压缩落盘 100% 在原生多核 Rust 进程中执行，不经过 WebView，充分释放本机 CPU、内存与 NVMe 硬盘性能。
+  - **无头 CLI (`migrator-app`)**：单文件免安装二进制，无需图形桌面依赖，适用于 Linux 跳板机、定时调度（`run` / `recon` / `diff`）与内网断网环境。
 - **四层自适应数据通道（Adaptive 4-Tier Data Plane）**：
   - **Tier 1（同实例服务端直传）**：`INSERT INTO ... SELECT`，零本机网卡/CPU 消耗。
   - **Tier 2（同协议零解析内存管道）**：PG / DWS `COPY TO STDOUT` → 有界 512KB `Bytes` 通道 → `COPY FROM STDIN`，保留极限吞吐并修复含换行 CSV 字段的行计数误差。
@@ -34,15 +36,16 @@
 
 ## 快速开始
 
-### 1. 启动本地 Web 工作台
+### 1. 启动 Tauri v2 原生桌面客户端
 ```bash
-cargo run --release --bin migrator-app
-# 可选参数：
-# cargo run --bin migrator-app -- --port 18080 --no-open
+cargo run --release --bin migrator-desktop
+# 或打包为原生安装程序（.dmg / .msi / .exe / .deb / .AppImage）：
+cd bins/migrator-desktop && npx --yes @tauri-apps/cli@2 build
 ```
 
-### 2. 无头 CLI 跑批模式
+### 2. 无头 CLI / 本地服务模式（适合跳板机与定时调度）
 ```bash
+cargo run --release --bin migrator-app -- --port 18080 --no-open
 migrator-app run --job ./job.toml
 migrator-app recon --src-conn conn_pg --src-table acct_txn_detail --tgt-conn conn_my --tgt-table pg_to_mysql_txns --sum-cols amount,balance
 migrator-app diff --src-conn conn_pg --src-table acct_txn_detail --tgt-conn conn_my --tgt-table pg_to_mysql_txns
@@ -78,7 +81,7 @@ cargo test --workspace
 ## GitHub Actions CI/CD 打包发布
 
 - **持续集成 (`.github/workflows/ci.yml`)**：每次 `push` / `PR` 自动运行格式检查、`clippy -D warnings`、全量单元测试/冒烟测试，并拉起真实 PostgreSQL 16 + MySQL 8.0 Service 容器执行异构 E2E 验证。
-- **多平台单文件打包发布 (`.github/workflows/release.yml`)**：推送语义化标签（如 `git tag v0.1.0 && git push origin v0.1.0`）自动交叉构建并发布 GitHub Release（含 `SHA256SUMS.txt`）：
-  - Windows x64 (`migrator-app.exe` / `.zip`)
-  - Linux x64 (`migrator-app` / `.tar.gz`)
-  - macOS Apple Silicon (`aarch64-apple-darwin`) & Intel (`x86_64-apple-darwin`)
+- **多平台桌面安装包 + CLI 单文件发布 (`.github/workflows/release.yml`)**：推送语义化标签（如 `git tag v0.2.0 && git push origin v0.2.0`）自动交叉构建并发布 GitHub Release（含 `SHA256SUMS.txt`）：
+  - **macOS (Apple Silicon & Intel)**：`.dmg` 安装镜像 + `.app.tar.gz` + CLI `.tar.gz`
+  - **Windows x64**：`-setup.exe` (NSIS) + `.msi` 安装包 + CLI `.zip`
+  - **Linux x64**：`.deb` + `.rpm` + `.AppImage` + CLI `.tar.gz`
