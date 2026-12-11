@@ -1,7 +1,7 @@
 # Hetero DB Migrator (Rust)
 
-[![CI](https://github.com/example/hetero-db-migrator/actions/workflows/ci.yml/badge.svg)](https://github.com/example/hetero-db-migrator/actions/workflows/ci.yml)
-[![Release](https://github.com/example/hetero-db-migrator/actions/workflows/release.yml/badge.svg)](https://github.com/example/hetero-db-migrator/actions/workflows/release.yml)
+[![CI](https://github.com/artxom/DataMigrator/actions/workflows/ci.yml/badge.svg)](https://github.com/artxom/DataMigrator/actions/workflows/ci.yml)
+[![Release](https://github.com/artxom/DataMigrator/actions/workflows/release.yml/badge.svg)](https://github.com/artxom/DataMigrator/actions/workflows/release.yml)
 
 **单文件、零外部依赖、高吞吐异构数据库迁移、归档与核对工作台（Rust 全量重构版）**。  
 完整吸收原 Python `dws_pg_migrator_v5` 全部能力，修复全部安全与一致性隐患，并通过可插拔 SPI Trait + 星型中间类型系统 (`CanonicalType` IR) + 四层自适应数据通道扩展为通用异构数据库底座。
